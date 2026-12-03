@@ -171,6 +171,25 @@ describe('CreateBookModal', () => {
     expect(callsOf('ai_generate_json')).toHaveLength(0);
   });
 
+  it('with the agy engine, fills the form through agy without any API key', async () => {
+    localStorage.setItem(
+      'nk_global_settings',
+      JSON.stringify({ ai: { engine: 'agy', agy: { model: 'gemini-4-neon-high', path: ' C:\\agy\\agy.exe ' } } }),
+    );
+    mockBackend({ agy_generate_json: () => AI_REPLY });
+    renderModal();
+
+    await fillLinkAndRunAi('https://m.qidian.com/book/1010868264');
+
+    await waitFor(() => expect(field('title').value).toBe('Quỷ Bí Chi Chủ'));
+    expect(callsOf('ai_generate_json')).toHaveLength(0);
+    const request = (callsOf('agy_generate_json')[0][1] as { request: Record<string, string> }).request;
+    expect(request).toMatchObject({ model: 'gemini-4-neon-high', path: 'C:\\agy\\agy.exe' });
+    expect(request.system).toContain('JSON');
+    expect(request.user).toContain('诡秘之主');
+    expect(request).not.toHaveProperty('apiKey');
+  });
+
   it('rejects a link from an unsupported site without calling anything', async () => {
     setAiKey('KEY');
     mockBackend();

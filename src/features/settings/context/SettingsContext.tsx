@@ -68,9 +68,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       ttcUploader: { ...DEFAULT_SETTINGS.ttcUploader, ...(globalSettings?.ttcUploader || {}) },
       // Settings saved before the AI section existed have no `ai` key: merge each level with defaults.
       ai: {
+        engine: globalSettings?.ai?.engine ?? DEFAULT_SETTINGS.ai.engine,
         provider: globalSettings?.ai?.provider ?? DEFAULT_SETTINGS.ai.provider,
         gemini: { ...DEFAULT_SETTINGS.ai.gemini, ...(globalSettings?.ai?.gemini || {}) },
         openai: { ...DEFAULT_SETTINGS.ai.openai, ...(globalSettings?.ai?.openai || {}) },
+        agy: { ...DEFAULT_SETTINGS.ai.agy, ...(globalSettings?.ai?.agy || {}) },
       },
       meoTruyen: { ...DEFAULT_SETTINGS.meoTruyen, ...(globalSettings?.meoTruyen || {}) },
     };

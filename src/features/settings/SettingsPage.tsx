@@ -5,12 +5,13 @@ import { SettingsItem, SettingsToggle, SettingsNumber, SettingsText } from './co
 import { useSettingsContext } from './context/SettingsContext';
 import { useSettingsModal } from './context/SettingsModalContext';
 import { DEFAULT_AI_BASE_URLS, DEFAULT_SETTINGS } from './types';
-import type { AiProvider, AiProviderSettings } from './types';
+import type { AiEngine, AiProvider, AiProviderSettings } from './types';
 import { Select, Tooltip } from '@/shared/components';
 import { useActiveTtcAccount } from '@/features/ttc-uploader/hooks/useActiveTtcAccount';
 import { useTtcBooks } from '@/features/ttc-uploader/hooks/useTtcBooks';
 import { Settings, X, RotateCcw } from 'lucide-react';
 import { MeoTruyenSettingsSection } from './components/MeoTruyenSettingsSection';
+import { AgySettingsSection } from './components/AgySettingsSection';
 
 interface SettingsPanelProps {
   onClose: () => void;
@@ -290,57 +291,78 @@ export function SettingsPanel({ onClose, initialBookId, initialBookTitle, initia
             <h3 className="text-lg font-medium text-text-primary mb-2 border-b border-border-main pb-2">AI</h3>
 
             <div className="p-3 bg-bg-hover/50 rounded-xl border border-border-main text-xs text-text-secondary">
-              Dùng cho tính năng <strong className="text-gold">AI điền</strong> khi đăng truyện mới ở TTC Uploader.
+              Dùng cho <strong className="text-gold">AI điền</strong> khi đăng truyện mới và khi điền lại từ nguồn ở TTC Uploader,
+              và để chọn thể loại khi đăng lên <strong className="text-gold">Mèo Truyện</strong>.
               Cấu hình này dùng chung cho mọi truyện, API key chỉ lưu trên máy này.
             </div>
 
             <SettingsItem
-              label="Nhà cung cấp"
-              description="Gemini API chính chủ của Google, hoặc bất kỳ dịch vụ nào tương thích OpenAI (chat/completions)."
+              label="Động cơ"
+              description="API key gọi thẳng model bằng key của bạn. agy dùng quota Antigravity của tài khoản Google đã đăng nhập agy trên máy này, không cần key."
             >
               <Select
-                value={provider}
-                onChange={(e) => updateGlobalSettings('ai', { provider: e.target.value as AiProvider })}
+                value={ai.engine}
+                onChange={(e) => updateGlobalSettings('ai', { engine: e.target.value as AiEngine })}
                 className="text-sm"
               >
-                <option value="gemini">Gemini API</option>
-                <option value="openai">OpenAI compatible</option>
+                <option value="api">API key</option>
+                <option value="agy">agy (Antigravity CLI)</option>
               </Select>
             </SettingsItem>
 
-            <SettingsItem
-              label="API key"
-              description={provider === 'gemini' ? 'Lấy tại Google AI Studio.' : 'API key của OpenAI hoặc của hub tương thích.'}
-            >
-              <SettingsText
-                value={config.apiKey}
-                onChange={(v) => setProviderField('apiKey', v)}
-                placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
-                secret
-              />
-            </SettingsItem>
+            {ai.engine === 'agy' ? (
+              <AgySettingsSection value={ai.agy} onChange={(patch) => updateGlobalSettings('ai', { agy: { ...ai.agy, ...patch } })} />
+            ) : (
+              <>
+              <SettingsItem
+                label="Nhà cung cấp"
+                description="Gemini API chính chủ của Google, hoặc bất kỳ dịch vụ nào tương thích OpenAI (chat/completions)."
+              >
+                <Select
+                  value={provider}
+                  onChange={(e) => updateGlobalSettings('ai', { provider: e.target.value as AiProvider })}
+                  className="text-sm"
+                >
+                  <option value="gemini">Gemini API</option>
+                  <option value="openai">OpenAI compatible</option>
+                </Select>
+              </SettingsItem>
 
-            <SettingsItem
-              label="Model"
-              description="Tên model gửi lên API."
-            >
-              <SettingsText
-                value={config.model}
-                onChange={(v) => setProviderField('model', v)}
-                placeholder={DEFAULT_SETTINGS.ai[provider].model}
-              />
-            </SettingsItem>
+              <SettingsItem
+                label="API key"
+                description={provider === 'gemini' ? 'Lấy tại Google AI Studio.' : 'API key của OpenAI hoặc của hub tương thích.'}
+              >
+                <SettingsText
+                  value={config.apiKey}
+                  onChange={(v) => setProviderField('apiKey', v)}
+                  placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
+                  secret
+                />
+              </SettingsItem>
 
-            <SettingsItem
-              label="Base URL"
-              description="Để trống để dùng địa chỉ chính chủ. Điền khi dùng proxy hoặc hub riêng."
-            >
-              <SettingsText
-                value={config.baseUrl}
-                onChange={(v) => setProviderField('baseUrl', v)}
-                placeholder={DEFAULT_AI_BASE_URLS[provider]}
-              />
-            </SettingsItem>
+              <SettingsItem
+                label="Model"
+                description="Tên model gửi lên API."
+              >
+                <SettingsText
+                  value={config.model}
+                  onChange={(v) => setProviderField('model', v)}
+                  placeholder={DEFAULT_SETTINGS.ai[provider].model}
+                />
+              </SettingsItem>
+
+              <SettingsItem
+                label="Base URL"
+                description="Để trống để dùng địa chỉ chính chủ. Điền khi dùng proxy hoặc hub riêng."
+              >
+                <SettingsText
+                  value={config.baseUrl}
+                  onChange={(v) => setProviderField('baseUrl', v)}
+                  placeholder={DEFAULT_AI_BASE_URLS[provider]}
+                />
+              </SettingsItem>
+              </>
+            )}
           </div>
         );
       }

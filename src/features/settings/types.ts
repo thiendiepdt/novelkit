@@ -36,10 +36,22 @@ export interface AiProviderSettings {
   baseUrl: string;
 }
 
+/** `api` = the provider below over HTTP, with an API key; `agy` = the Antigravity CLI on this machine. */
+export type AiEngine = 'api' | 'agy';
+
+export interface AgySettings {
+  /** Empty = agy's own default model. */
+  model: string;
+  /** Empty = find agy on PATH, then in %LOCALAPPDATA%\agy\bin. */
+  path: string;
+}
+
 export interface AiSettings {
+  engine: AiEngine;
   provider: AiProvider;
   gemini: AiProviderSettings;
   openai: AiProviderSettings;
+  agy: AgySettings;
 }
 
 export const DEFAULT_AI_BASE_URLS: Record<AiProvider, string> = {
@@ -91,9 +103,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
     skipChapters: 0,
   },
   ai: {
+    engine: 'api',
     provider: 'gemini',
     gemini: { apiKey: '', model: 'gemini-3.8-flash', baseUrl: '' },
     openai: { apiKey: '', model: 'gpt-5.6-sol', baseUrl: '' },
+    agy: { model: '', path: '' },
   },
   meoTruyen: { token: '' },
 };

@@ -1,8 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
 import type { AiSettings } from '@/features/settings/types';
 import type { TtcStory } from '../types';
 import { AiContentBlockedError, extractJson, isContentBlock } from '../ai/fill';
-import { AI_BLOCKED_MESSAGE } from '../ai/client';
+import { AI_BLOCKED_MESSAGE, generateJson } from '../ai/client';
 import { BOOK_TEXT_MAX, charCount } from './rules';
 import type { MeoGenre } from './types';
 import { SOURCE_LABELS, type SourceBook } from '../sources';
@@ -128,20 +127,9 @@ export async function aiPickMeo(
   known: readonly MeoGenre[],
   source: SourceBook | null = null,
 ): Promise<MeoAiPicks> {
-  const config = ai[ai.provider];
   const ask = async (omitSynopsis: boolean) => {
     const { system, user } = buildPickPrompt(story, known, source, omitSynopsis);
-    const reply = await invoke<string>('ai_generate_json', {
-      request: {
-        provider: ai.provider,
-        apiKey: config.apiKey.trim(),
-        model: config.model.trim(),
-        baseUrl: config.baseUrl.trim(),
-        system,
-        user,
-      },
-    });
-    return parsePickReply(reply, known);
+    return parsePickReply(await generateJson(ai, system, user), known);
   };
   try {
     return await ask(false);

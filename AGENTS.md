@@ -49,6 +49,7 @@ src-tauri/                  # Tauri Rust backend (desktop only)
 │   ├── main.rs             # Thin entry point
 │   ├── lib.rs              # App builder, plugin registration, managed state
 │   ├── ai.rs               # One-shot JSON generation via Gemini / OpenAI-compatible APIs
+│   ├── agy.rs              # The same through agy (Antigravity CLI on this machine), the other AI engine
 │   ├── fsutil.rs           # write_atomic (temp file + rename) for every persisted file
 │   ├── user_store.rs       # user_data.json: settings store that replaces webview localStorage on desktop
 │   ├── net.rs              # Readable descriptions of outbound HTTP failures
@@ -226,10 +227,11 @@ Create story (CreateBookModal → useCreateBook):
 **Rust backend outside `ttc/`** (used by the create-story AI fill and the Mèo Truyện import):
 - `novel_source.rs` — `source_fetch_text` (allowlist of metadata hosts) and `source_fetch_image` (any public https domain, checked per redirect hop, body must be an image; it has its own process-wide client for that redirect policy). Read-only, not a general proxy. Parsing happens in the frontend (`ttc-uploader/sources/`).
 - `ai.rs` — `ai_generate_json`. Speaks Gemini `generateContent` and OpenAI-compatible `chat/completions`; the prompt is built and the reply validated in the frontend (`ttc-uploader/ai/`).
+- `agy.rs` — `agy_generate_json`, `agy_status`. Runs `agy` (path from settings, else PATH, else `%LOCALAPPDATA%\agy\bin`) once per call in an empty temp folder, no console window, never `--dangerously-skip-permissions`. The prompt goes in on **stdin** (`--input-format stream-json`, one `{"event":"user","message":{"role":"user","content":…}}` line), never on the command line (the Mèo Truyện prompt can pass the 32K Windows limit); the answer is the `result` event of `--output-format stream-json`. Afterwards `agy conversations clean -y <id>` deletes the one conversation agy reported, and the temp folder goes. Live check: `cargo test --lib agy::tests::live -- --ignored`.
 - `meotruyen.rs` — `meotruyen_genres`, `meotruyen_import_open` / `_send` / `_finalize`, `meotruyen_token_source`. The origin is fixed (`https://meotruyen.com`); the token (settings, else the `MEOTRUYEN_TOKEN` environment variable) only ever goes in the `Authorization` header and never into an error. Errors come back as the site's `{ status, code, message, details }`.
 - All of them reuse the shared `reqwest::Client` via `ttc::client::get_client()`. Adding a source means: a host in `TEXT_SOURCES` (Rust), a branch in `sources/detect.ts`, a parser in `sources/parse.ts`, and a line in the `#[ignore]` live test.
 
-**AI settings** live in `AppSettings.ai` (`features/settings/types.ts`): provider (`gemini` | `openai`), and per provider `apiKey` / `model` / `baseUrl`. They are global only (never per-book) and stored with the other settings (`user_data.json` on desktop, see below). The Mèo Truyện token is `AppSettings.meoTruyen.token`, global only as well.
+**AI settings** live in `AppSettings.ai` (`features/settings/types.ts`): engine (`api` | `agy`); for `api` the provider (`gemini` | `openai`) and per provider `apiKey` / `model` / `baseUrl`; for `agy` its `model` (empty = agy's default) and `path` (empty = find it). Every AI call goes through `generateJson(ai, system, user)` in `ttc-uploader/ai/client.ts`, which picks `ai_generate_json` or `agy_generate_json`. They are global only (never per-book) and stored with the other settings (`user_data.json` on desktop, see below). The Mèo Truyện token is `AppSettings.meoTruyen.token`, global only as well.
 
 **Key patterns**:
 - All commands use shared `TtcClient` (reqwest connection pooling) instead of creating per-request clients

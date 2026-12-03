@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 
+mod agy;
 mod ai;
 mod fsutil;
 mod meotruyen;
@@ -60,6 +61,9 @@ pub fn run() {
             novel_source::source_fetch_image,
             // AI (Gemini / OpenAI-compatible)
             ai::ai_generate_json,
+            // AI through agy (Antigravity CLI on this machine)
+            agy::agy_status,
+            agy::agy_generate_json,
             // Mèo Truyện import API (uploader token)
             meotruyen::meotruyen_token_source,
             meotruyen::meotruyen_genres,

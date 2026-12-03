@@ -196,7 +196,7 @@ CreateBookModal → useCreateBook
              → parse{Fanqie,Qidian,Qq,Qimao,Sfacg,Faloo,Jjwxc,Ciweimao} → SourceBook
              → fills chinese_title, chinese_link (canonical), author_original
              → source_fetch_image(coverUrls…)      (background; pending cover, kept in memory)
-             → buildFillPrompt() → ai_generate_json (Rust) → parseFillResponse()
+             → buildFillPrompt() → generateJson(): ai_generate_json | agy_generate_json (Rust) → parseFillResponse()
              → fills title, author, gender, category, sub_categories, description
   submit:  buildCreateBookFields() → ttc_create_story → { success, message, redirectUrl }
              → bookIdFromRedirect(redirectUrl) → ttc_upload_cover(bookId, pending cover)
@@ -244,6 +244,7 @@ www.qimao.com sends folded response headers (lines starting with a space), which
 | **Content filters** | A provider can refuse the prompt itself: hubs in front of Gemini return the refusal as the reply text ("The prompt could not be submitted. The prompt contains sensitive words..."), the Gemini API as a block reason. `isContentBlock` recognizes both. Romance synopses are the usual trigger and these filters cannot be configured away, so `aiFillBook` repeats the request once without the synopsis: every field but the description is still filled, and the form says why the description is empty. A refusal of that second request is reported as what it is, not as a JSON error |
 | **Translation house style** | `ai/styleGuide.ts` is a condensed version of the base prompts of the QT AI translator (quick-translator-engine, `qt-ai-core/prompts/prompts.json`): faithful translation, natural Vietnamese instead of character-by-character Hán-Việt, register chosen by setting (ancient vs modern). The narrator is always "ta" and "tôi" lives only inside dialogue; titles never use "Tôi" (`titleUsesToi` warns when the model slips). Requested deviations: "cha" instead of "bố" everywhere, "nương" / "mẫu thân" instead of "mẹ" in ancient settings |
 | **AI call in Rust** | OpenAI-compatible hubs rarely send CORS headers. Gemini uses `generateContent` with `responseMimeType: application/json`; OpenAI-compatible uses `chat/completions` with `response_format: json_object` |
+| **Two engines: API key or agy** | Settings → AI → Động cơ. `agy` is the Antigravity CLI on the user's machine: no key, it answers with the Antigravity quota of the Google account signed in to agy, so it still works when a paid API or hub is down. `generateJson` (`ai/client.ts`) is the only place that picks; create-story fill, re-fill and the Mèo Truyện picks all go through it, and the content-filter retry without the synopsis applies to both engines. `agy_generate_json` runs agy once in an empty temp folder (no console window, no `--dangerously-skip-permissions`), writes the prompt to **stdin** as one stream-json message (system and user joined: agy takes no system prompt of ours; a long prompt on the command line would hit the 32K Windows limit), reads the `result` event (`status`, `response`, `error`), then deletes that conversation with `agy conversations clean -y <id>` (agy never deletes its own; only the reported id is touched) and the temp folder. Limits: agy's `--print-timeout 5m`, a 6-minute kill after that. Each call costs about 12K input tokens of agy's own agent prompt on top of ours. Spec: `docs/superpowers/specs/2026-12-03-ai-agy-engine-design.md` |
 | **Explicit output limit on OpenAI-compatible requests** | A request without a limit gets the hub default, which counts reasoning: one hub in front of `gemini-3.8-flash` cut every reply at 4501 tokens while the model spent 5 to 7 thousand thinking about one synopsis (the hub ignores `reasoning_effort` and reports no `reasoning_tokens`). `openai_body` sends 32768 as `max_completion_tokens` to api.openai.com (its reasoning models reject `max_tokens`) and as `max_tokens` elsewhere; an HTTP 400/422 that names the parameter is retried once without it, for models with a lower ceiling. The Gemini API already defaults to the model maximum, so `gemini_body` sets none |
 
 ### Related files
@@ -254,9 +255,11 @@ www.qimao.com sends folded response headers (lines starting with a space), which
 | `hooks/useCreateBook.ts` | Form state, AI fill, copyright check, pending cover, submit |
 | `createBookApi.ts` | Page parsing, field building, submit, `/api/check-copyright` |
 | `sources/` | `detectSource`, per-site parsers, `fetchSourceBook` |
-| `ai/` | `buildFillPrompt`, `parseFillResponse`, `aiFillBook` |
+| `ai/` | `buildFillPrompt`, `parseFillResponse`, `aiFillBook`, `generateJson` (engine choice) |
 | `src-tauri/src/novel_source.rs` | `source_fetch_text`, `source_fetch_image` |
 | `src-tauri/src/ai.rs` | `ai_generate_json` |
+| `src-tauri/src/agy.rs` | `agy_generate_json`, `agy_status` (Settings → AI) |
+| `features/settings/components/AgySettingsSection.tsx` | agy status, install steps, model list, path |
 | `src-tauri/src/ttc/books.rs` | `ttc_create_story` |
 
 ## Multiple Accounts
