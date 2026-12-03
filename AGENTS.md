@@ -187,6 +187,7 @@ Components:
   SyncScanModal ("Quét chương mới": stories whose folder is ahead of TTC, via useSyncScan)
   DripBookControls + DripModal ("Nổi trên bảng cập nhật": drip upload, see drip/ below)
   MeoTruyenModal ("Mèo Truyện": female stories to meotruyen.com, see meotruyen/ below)
+  MeoResyncModal ("Sync Mèo Truyện": tick stories imported before and send them again in one go, via useMeoResync)
 
 Drip upload (drip/): DripProvider (App, desktop) → DripEngine, one scheduler for the plans of
 every account, saved as nk_ttc_drip. Each turn decides from the folder and TTC (steps.ts:
@@ -202,7 +203,8 @@ the source book's labels (sources/), picks the tags those labels name exactly (s
 zhNames.ts, a copy of the site's Chinese names), asks the model for genres, tags and an editor's
 note (ai.ts), builds the import with the site's own
 rules (rules.ts is a copy of the meotruyen repo's, keep it in step), then opens / sends / finalizes
-an import job through src-tauri/src/meotruyen.rs. Imported stories are remembered (nk_meotruyen_links).
+an import job through src-tauri/src/meotruyen.rs (importJob.ts: runMeoImport, shared with the bulk
+re-sync). Imported stories are remembered (nk_meotruyen_links).
 
 Folder vs TTC comparison: utils/syncCompare.ts (compareChapters, planSync) is the single
 source of truth, used by both ResyncComparisonTable and the scan. Full lists: utils/ttcLists.ts.

@@ -1,4 +1,4 @@
-import { Hourglass, Plus, ScanSearch, TrendingUp } from 'lucide-react';
+import { Cat, Hourglass, Plus, ScanSearch, TrendingUp } from 'lucide-react';
 import { STATUS_OPTIONS } from '../constants';
 import type { BookStatus } from '../constants';
 
@@ -96,6 +96,10 @@ interface BookListActionsProps {
   onCheckAbandon: () => void;
   /** Open "Quét chương mới": stories whose folder is ahead of TTC. */
   onScanSync: () => void;
+  /** Open "Sync lại Mèo Truyện"; the button shows only when `meoSynced` > 0. */
+  onMeoResync: () => void;
+  /** Stories of this account imported to Mèo Truyện before. */
+  meoSynced: number;
   onOpenDrip: () => void;
   /** Drip plans running / in total, for the button badge. */
   dripRunning: number;
@@ -103,9 +107,28 @@ interface BookListActionsProps {
 }
 
 /** The book list actions, on the page title row: right-aligned, also when they wrap. */
-export function BookListActions({ onCreate, onCheckAbandon, onScanSync, onOpenDrip, dripRunning, dripTotal }: BookListActionsProps) {
+export function BookListActions({
+  onCreate,
+  onCheckAbandon,
+  onScanSync,
+  onMeoResync,
+  meoSynced,
+  onOpenDrip,
+  dripRunning,
+  dripTotal,
+}: BookListActionsProps) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+      {meoSynced > 0 && (
+        <button
+          onClick={onMeoResync}
+          title="Chọn các truyện đã sync lên Mèo Truyện và sync lại cả loạt (sau khi dịch lại)"
+          className="text-xs font-medium text-purple border border-purple/40 hover:bg-purple/10 transition-colors cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap"
+        >
+          <Cat size={14} /> Sync Mèo Truyện
+          <span className="px-1.5 rounded-full text-[10px] font-bold bg-purple/20 text-purple">{meoSynced}</span>
+        </button>
+      )}
       <button
         onClick={onOpenDrip}
         title="Truyện đang nổi trên bảng cập nhật: đăng nhỏ giọt từng chương, luân phiên giữa các truyện"

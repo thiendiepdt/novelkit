@@ -24,6 +24,7 @@ import {
   AccountSwitcher,
   SyncScanModal,
   MeoTruyenModal,
+  MeoResyncModal,
 } from './components';
 import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
@@ -110,7 +111,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const [showAbandonCheck, setShowAbandonCheck] = useState(false);
   const [showSyncScan, setShowSyncScan] = useState(false);
   const [meoBook, setMeoBook] = useState<TtcStory | null>(null);
+  const [showMeoResync, setShowMeoResync] = useState(false);
   const meo = useMeoTruyenLinks();
+  const meoSynced = books.allBooks.filter((b) => meo.links[b.id]).length;
   const [activeTab, setActiveTab] = useState<'remote' | 'local'>('remote');
 
   // ─── Book selection handlers ────────────────────────────
@@ -292,6 +295,8 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           onCreate={() => setShowCreateModal(true)}
           onCheckAbandon={() => setShowAbandonCheck(true)}
           onScanSync={() => setShowSyncScan(true)}
+          onMeoResync={() => setShowMeoResync(true)}
+          meoSynced={meoSynced}
           onOpenDrip={() => setShowDrip(true)}
           dripRunning={drip.snapshot?.plans.filter((p) => p.status === 'running').length ?? 0}
           dripTotal={drip.snapshot?.plans.length ?? 0}
@@ -506,6 +511,11 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           onImported={(link) => meo.saveLink(meoBook.id, link)}
           onClose={() => setMeoBook(null)}
         />
+      )}
+
+      {/* "Sync lại Mèo Truyện": stories imported before, sent again in one go */}
+      {showMeoResync && (
+        <MeoResyncModal books={books.allBooks} links={meo.links} onSaveLink={meo.saveLink} onClose={() => setShowMeoResync(false)} />
       )}
 
       {/* Delete (pending) Book Modal */}

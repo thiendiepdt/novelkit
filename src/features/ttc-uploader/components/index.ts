@@ -19,3 +19,4 @@ export { AbandonCheckModal } from './AbandonCheckModal';
 export { DripBookControls } from './DripBookControls';
 export { DripModal } from './DripModal';
 export { MeoTruyenModal } from './MeoTruyenModal';
+export { MeoResyncModal } from './MeoResyncModal';

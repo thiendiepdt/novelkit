@@ -1,57 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { useSettingsContext } from '@/features/settings/context/SettingsContext';
-import type { ChapterFile } from '@/features/chapter-splitter/utils/splitter';
 import type { ParsedChapter, TtcStory } from '../types';
 import { isAiConfigured } from '../ai/client';
 import { createChapterParser } from '../utils/chapterParser';
 import { parseOptionsFromSettings } from '../utils/localChapters';
 import { aiPickMeo } from './ai';
 import { buildMeoImport, orderPicks, type MeoPicks } from './buildImport';
-import {
-  alreadyFinalized,
-  describeError,
-  duplicatesOf,
-  fetchGenres,
-  finalizeImport,
-  openImport,
-  retriable,
-  sendChapters,
-  tokenSource,
-  type TokenSource,
-} from './client';
+import { describeError, fetchGenres, tokenSource, type TokenSource } from './client';
 import { buildMeoCover, type MeoCover } from './cover';
-import { chapterBatches } from './rules';
+import { errorText, readFolderChapters, runMeoImport, type MeoProgress } from './importJob';
 import { fetchSourceBook, type SourceBook } from '../sources';
 import { matchSourceTags, sourceTerms } from './sourceTags';
 import type { MeoDuplicate, MeoGenre, MeoImportResult, MeoLink } from './types';
-
-const ATTEMPTS = 3;
-const RETRY_DELAY_MS = 2000;
-
-const errorText = (e: unknown) => (e instanceof Error && e.message ? e.message : typeof e === 'string' ? e : 'Lỗi không rõ.');
 
 /** A step that loads once when the modal opens. */
 type Load<T> = { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; message: string };
 
 export type MeoPhase = 'ready' | 'duplicate' | 'sending' | 'done';
-
-export interface MeoProgress {
-  step: 'open' | 'send' | 'finalize';
-  sent: number;
-  total: number;
-}
-
-async function withRetries<T>(run: () => Promise<T>, stopped: () => boolean): Promise<T> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await run();
-    } catch (e) {
-      if (attempt >= ATTEMPTS || !retriable(e) || stopped()) throw e;
-      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-    }
-  }
-}
 
 /**
  * One story to Mèo Truyện: reads the folder, the site's genres and the TTC poster when it
@@ -178,8 +143,7 @@ export function useMeoTruyenUpload(story: TtcStory, link: MeoLink | undefined, o
     const parser = createChapterParser();
     (async () => {
       try {
-        const files = await invoke<ChapterFile[]>('ttc_read_folder_files', { folderPath: folder });
-        const list = await parser.allChapters(files, parseOpts.current);
+        const list = await readFolderChapters(folder, parseOpts.current, parser);
         if (!cancelled) setChapters({ state: 'ok', value: list });
       } catch (e) {
         if (!cancelled) setChapters({ state: 'error', message: `Không đọc được folder: ${errorText(e)}` });
@@ -241,78 +205,48 @@ export function useMeoTruyenUpload(story: TtcStory, link: MeoLink | undefined, o
       setPhase('sending');
       setSendError(null);
       setDuplicates([]);
-      const total = build.texts.length;
-      setProgress({ step: 'open', sent: 0, total });
-      const coverValue = cover.state === 'ok' && cover.value ? { full: cover.value.full, thumb: cover.value.thumb } : null;
-      let target = overwriteBookId;
-      let jobId: string | null = null;
-      while (jobId === null) {
-        const input = { ...build.open, cover: coverValue, ...(target ? { overwriteBookId: target } : {}) };
-        try {
-          jobId = (await openImport(token, input)).jobId;
-        } catch (e) {
-          if (stopped()) return;
-          const matches = duplicatesOf(e);
-          // The book this story was imported as, and nothing of it would be lost: just update it.
-          const own = matches && link ? matches.find((m) => m.id === link.bookId) : undefined;
-          if (own && own.chaptersDeleted === 0 && target === undefined) {
-            target = own.id;
-            continue;
-          }
-          if (matches) {
-            setDuplicates(matches);
-            setPhase('duplicate');
-          } else {
-            setSendError(describeError(e));
-            setPhase('ready');
-          }
-          setProgress(null);
-          return;
-        }
+      const outcome = await runMeoImport({
+        token,
+        build,
+        cover: cover.state === 'ok' && cover.value ? { full: cover.value.full, thumb: cover.value.thumb } : null,
+        ownBookId: link?.bookId,
+        overwriteBookId,
+        stopped,
+        onProgress: (p) => !stopped() && setProgress(p),
+      });
+      if (outcome.kind === 'done' && outcome.bookId) {
+        // Saved even if the modal was closed meanwhile: the book was imported.
+        onImported({
+          bookId: outcome.bookId,
+          slug: outcome.book?.slug ?? link?.slug ?? '',
+          genres: orderPicks(picks.genres, known),
+          editorNote: picks.editorNote.trim(),
+          chapters: outcome.chapters,
+          at: Date.now(),
+        });
       }
-      const opened = jobId;
-      setProgress({ step: 'send', sent: 0, total });
-
-      try {
-        const byNumber = new Map(build.texts.map((t) => [t.number, t]));
-        let sent = 0;
-        for (const batch of chapterBatches(build.texts)) {
-          if (stopped()) return;
-          const body = batch.map((n) => ({ number: n, text: byNumber.get(n)!.text }));
-          await withRetries(() => sendChapters(token, opened, body), stopped);
-          sent += batch.length;
-          if (!stopped()) setProgress({ step: 'send', sent, total });
-        }
-        if (stopped()) return;
-        setProgress({ step: 'finalize', sent, total });
-        let book: MeoImportResult | null;
-        try {
-          book = await withRetries(() => finalizeImport(token, opened), stopped);
-        } catch (e) {
-          if (!alreadyFinalized(e)) throw e;
-          // The book exists: an earlier attempt finalized and only its reply was lost.
-          book = null;
-        }
-        if (stopped()) return;
-        const bookId = book?.id ?? target;
-        if (bookId) {
-          onImported({
-            bookId,
-            slug: book?.slug ?? link?.slug ?? '',
-            genres: orderPicks(picks.genres, known),
-            editorNote: picks.editorNote.trim(),
-            chapters: total,
-            at: Date.now(),
+      if (stopped() || outcome.kind === 'stopped') return;
+      setProgress(null);
+      switch (outcome.kind) {
+        case 'done':
+          setResult({
+            book: outcome.book ?? (outcome.bookId ? { id: outcome.bookId, slug: link?.slug ?? '' } : null),
+            overwrote: outcome.overwrote,
           });
-        }
-        setResult({ book: book ?? (bookId ? { id: bookId, slug: link?.slug ?? '' } : null), overwrote: !!target });
-        setPhase('done');
-        setProgress(null);
-      } catch (e) {
-        if (stopped()) return;
-        setSendError(`${describeError(e)} (phiên nạp chưa chốt, truyện trên Mèo Truyện chưa đổi gì; bấm gửi lại để nạp từ đầu)`);
-        setPhase('ready');
-        setProgress(null);
+          setPhase('done');
+          break;
+        case 'duplicate':
+          setDuplicates(outcome.matches);
+          setPhase('duplicate');
+          break;
+        case 'refused':
+          setSendError(describeError(outcome.error));
+          setPhase('ready');
+          break;
+        case 'failed':
+          setSendError(`${describeError(outcome.error)} (phiên nạp chưa chốt, truyện trên Mèo Truyện chưa đổi gì; bấm gửi lại để nạp từ đầu)`);
+          setPhase('ready');
+          break;
       }
     },
     [build, known, cover, token, link, onImported, picks],
