@@ -1,24 +1,34 @@
-import type { AppSettings } from '@/features/settings/types';
 import type { TtcAccountInfo } from '../types';
+import type { FolderManifest } from '../utils/originals';
 import {
+  SHARED_FIELDS,
+  SPLIT_FIELDS,
   alertsOf,
+  diffSettings,
   loadBoardState,
   mirrorPatch,
   openIncidents,
+  pickSettings,
   sharedFromApp,
   type BoardAlert,
   type BoardState,
   type SharedSettings,
 } from './boardState';
-import { describeBoardError, type BoardClient } from './client';
+import { describeBoardError, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
 import { CookieSync } from './cookieSync';
-import { BoardApiError, type AccountView, type StoryView } from './types';
+import { checkFolder, readCheckedFolder, type FolderCheck, type FolderDeps } from './folderCheck';
+import { BoardApiError, type AccountView, type StorySettings, type StoryView } from './types';
 
 export const BOARD_STORE_KEY = 'nk_ttc_board';
 /** The server is asked again this long after the last answer. */
 export const REFRESH_MS = 10 * 60_000;
 
 const STORY_LOCK = 'Truyện đang nổi bảng qua server: bấm "Gỡ khỏi server" để đăng cách khác';
+const LAUNCH_LOCK = 'Đang đưa truyện lên server nổi bảng: đợi xong rồi mới đăng cách khác được';
+const NO_KEY = 'Chưa có API key của server nổi bảng: nhập ở Cài đặt → Server nổi bảng.';
+const KEY_CHANGED = 'API key vừa đổi nên thao tác đã dừng: hãy xem lại danh sách truyện trên server.';
+const NOT_THERE = 'Truyện này không có trên server nổi bảng.';
+const OTHER_STORY = 'Truyện đã có trên server với cách chia hay số chương khác lúc kiểm tra: hãy kiểm tra lại rồi đẩy chương.';
 const BAD_LISTS = 'Server nổi bảng trả danh sách truyện không đọc được.';
 const LISTS_CHANGING = 'Chưa cập nhật được danh sách truyện từ server: danh sách vừa thay đổi trong lúc hỏi.';
 
@@ -34,11 +44,22 @@ export interface BoardSnapshot {
   keyRefused: boolean;
   /** Last successful refresh of this run, with the key set now. */
   refreshedAt: number | null;
+  /** The step of the command at work. */
   activity: { bookId: number; text: string } | null;
   alerts: BoardAlert[];
 }
 
-export interface BoardDeps {
+export interface LaunchInput {
+  bookId: number;
+  title: string;
+  account: string;
+  initialBatch: number;
+  perTurn: number;
+  /** Of the folder the user agreed to, from `check`. */
+  digest: string;
+}
+
+export interface BoardDeps extends FolderDeps {
   now(): number;
   load(): string | null;
   save(json: string): void;
@@ -47,7 +68,6 @@ export interface BoardDeps {
   client: BoardClient;
   /** TTC accounts logged in on this machine. */
   localAccounts(): Promise<TtcAccountInfo[]>;
-  settingsFor(bookId: number): AppSettings;
   writeBookSettings(bookId: number, patch: Partial<SharedSettings>): void;
   notify(title: string, body: string): void;
   /** setTimeout that returns its own cancel. */
@@ -58,7 +78,7 @@ export interface BoardDeps {
  * What this app knows about the update-board server: the stories it publishes (they must not
  * be uploaded from here as well, also while the server does not answer), the TTC accounts it
  * uses, and what needs the user's attention. Every `REFRESH_MS` it asks for the lists, gives
- * the server newer TTC cookies, then raises alerts.
+ * the server newer TTC cookies, then raises alerts. Its commands change a story on the server.
  *
  * A plain store for `useSyncExternalStore`; the lists are saved on every change.
  */
@@ -78,6 +98,14 @@ export class BoardEngine {
   /** The refresh at work, and whether someone called `refresh` since its last question. */
   private running: Promise<void> | null = null;
   private wanted = false;
+
+  /** Settles with the last command asked for; never rejects. */
+  private commands: Promise<unknown> = Promise.resolve();
+  private activity: BoardSnapshot['activity'] = null;
+  /** Book ids of the launches that did not end yet, those still waiting included. */
+  private launching: number[] = [];
+  /** The story whose folder is on its way. */
+  private pushing: StoryView | null = null;
 
   private deps: BoardDeps;
   private cookies: CookieSync;
@@ -112,6 +140,7 @@ export class BoardEngine {
 
   /** Why this story must not be uploaded from this app; null when it may. */
   lockReason(bookId: number): string | null {
+    if (this.launching.includes(bookId)) return LAUNCH_LOCK;
     return this.storyOf(bookId) ? STORY_LOCK : null;
   }
 
@@ -166,7 +195,202 @@ export class BoardEngine {
     this.setLists(this.state.stories.filter((s) => s.ttcBookId !== bookId));
   }
 
+  // ─── Commands ────────────────────────────────────────────
+  // They run one after another and reject with the original error, for `describeBoardError`. An
+  // answer is written only while the key is still the one the command was given with.
+
+  /** What a push of the story's folder would do, to ask the user first. Sends nothing. */
+  async check(bookId: number, account: string): Promise<FolderCheck> {
+    await this.currentLists();
+    return checkFolder(this.deps, { bookId, account, story: this.storyOf(bookId), pushed: this.state.pushed[bookId] });
+  }
+
+  /**
+   * Put a story on the server, with this machine's settings, and push its folder. It is locked
+   * from now on, and stays so once the server has it, also when the push then fails.
+   */
+  launch({ bookId, title, account, initialBatch, perTurn, digest }: LaunchInput): Promise<void> {
+    // Read now: these are what the folder was checked with, and its turn may come much later.
+    const settings = { ...sharedFromApp(this.deps.settingsFor(bookId)), initialBatch, perTurn };
+    this.launching.push(bookId);
+    this.emit();
+    return this.command(bookId, 'Đang đọc folder', async (key) => {
+      const folder = await readCheckedFolder(this.deps, bookId, digest);
+      await this.giveCookie(key, bookId, account);
+      const input = { account, ttcBookId: bookId, title, settings };
+      await this.pushFolder(key, await this.createStory(key, input, folder.originals.length), folder);
+    }).finally(() => {
+      this.launching.splice(this.launching.indexOf(bookId), 1);
+      this.emit();
+    });
+  }
+
+  /**
+   * Give the server the folder the user agreed to. `sent` counts the texts it lacked, `total`
+   * the chapters of the folder.
+   */
+  push(bookId: number, digest: string): Promise<{ sent: number; total: number }> {
+    return this.command(bookId, 'Đang đọc folder', async (key) => {
+      const story = this.storyOnServer(bookId);
+      return this.pushFolder(key, story, await readCheckedFolder(this.deps, bookId, digest));
+    });
+  }
+
+  /** Progress of the push at work, from `PUSH_PROGRESS_EVENT`. */
+  pushProgress({ storyId, sent, total }: PushProgress) {
+    if (this.pushing?.id !== storyId) return;
+    this.setActivity({ bookId: this.pushing.ttcBookId, text: `Đang đẩy chương ${sent}/${total}` });
+  }
+
+  /** Send the settings that were edited on this machine, and the pace. Nothing else ever does. */
+  saveSettings(bookId: number, schedule: Partial<Pick<StorySettings, 'initialBatch' | 'perTurn'>> = {}): Promise<void> {
+    // Read now, for the same reason as in `launch`: the next edit may be half typed by then.
+    const local = { ...sharedFromApp(this.deps.settingsFor(bookId)), ...schedule };
+    const seen = this.storyOf(bookId);
+    const edits = seen ? diffSettings(seen.settings, local) : local;
+    return this.command(bookId, 'Đang lưu cài đặt', async (key) => {
+      const { id, settings } = this.storyOnServer(bookId);
+      const changes = diffSettings(settings, edits);
+      if (Object.keys(changes).length === 0) return;
+      this.setStory(await this.send(key, (client) => client.updateSettings(key, id, changes)));
+    });
+  }
+
+  /** Put the server's values back over the edits of this machine. */
+  undoSettings(bookId: number) {
+    const story = this.storyOf(bookId);
+    if (story) this.takeSettings(story);
+  }
+
+  pause(bookId: number): Promise<void> {
+    return this.act(bookId, 'Đang tạm dừng', 'pause');
+  }
+
+  resume(bookId: number): Promise<void> {
+    return this.act(bookId, 'Đang chạy lại', 'resume');
+  }
+
+  /**
+   * Take a story off the server; its chapters on TTC stay. Edits that were not saved are undone:
+   * a normal upload must cut the folder like the chapters that are there.
+   */
+  remove(bookId: number): Promise<void> {
+    return this.command(bookId, 'Đang gỡ khỏi server', async (key) => {
+      const story = this.storyOnServer(bookId);
+      await this.send(key, (client) => client.removeStory(key, story.id));
+      // A refresh may have dropped it from the list already.
+      this.takeSettings(this.storyOf(bookId) ?? story);
+      this.setLists(this.state.stories.filter((s) => s.id !== story.id));
+    });
+  }
+
+  private takeSettings({ ttcBookId, settings }: StoryView) {
+    this.deps.writeBookSettings(ttcBookId, pickSettings(settings, SHARED_FIELDS));
+  }
+
+  private act(bookId: number, text: string, action: 'pause' | 'resume'): Promise<void> {
+    return this.command(bookId, text, async (key) => {
+      const { id } = this.storyOnServer(bookId);
+      this.setStory(await this.send(key, (client) => client.storyAction(key, id, action)));
+    });
+  }
+
+  /** Queue a command after those asked for before it, whether they fail or not. */
+  private command<T>(bookId: number, text: string, work: (key: string) => Promise<T>): Promise<T> {
+    const key = this.deps.apiKey();
+    if (!key) return Promise.reject(new BoardApiError(0, 'no_key', NO_KEY));
+    const done = this.commands.then(async () => {
+      this.assertKey(key);
+      this.setActivity({ bookId, text });
+      try {
+        return await work(key);
+      } finally {
+        this.setActivity(null);
+      }
+    });
+    this.commands = done.catch(() => {});
+    return done;
+  }
+
+  /** One request of a command: not made, and its answer not used, once the key is another. */
+  private async send<T>(key: string, request: (client: BoardClient) => Promise<T>): Promise<T> {
+    this.assertKey(key);
+    const answer = await request(this.deps.client);
+    this.assertKey(key);
+    return answer;
+  }
+
+  private assertKey(key: string) {
+    if (this.deps.apiKey() !== key) throw new BoardApiError(0, 'key_changed', KEY_CHANGED);
+  }
+
+  private storyOnServer(bookId: number): StoryView {
+    const story = this.storyOf(bookId);
+    if (!story) throw new BoardApiError(0, 'not_on_server', NOT_THERE);
+    return story;
+  }
+
+  /** The server takes a story only of an account whose cookie works. */
+  private async giveCookie(key: string, bookId: number, username: string) {
+    await this.currentLists();
+    // A sync at work may be bringing this very cookie.
+    await this.cookies.idle();
+    const known = this.state.accounts.find((a) => a.username === username);
+    // Without a list for this key, the account may be one that another user's server had.
+    if (known?.status === 'ok' && this.refreshedAt !== null) return;
+    this.setActivity({ bookId, text: 'Đang gửi cookie TTC' });
+    this.setAccount(await this.send(key, (client) => client.syncAccount(key, username)));
+  }
+
+  /** @param originals - chapters of the folder that will be pushed to it */
+  private async createStory(key: string, input: CreateStoryInput, originals: number): Promise<StoryView> {
+    const bookId = input.ttcBookId;
+    this.setActivity({ bookId, text: 'Đang đưa truyện lên server' });
+    let story: StoryView | undefined;
+    try {
+      story = await this.send(key, (client) => client.createStory(key, input));
+    } catch (e) {
+      if (!(e instanceof BoardApiError) || e.code !== 'story_exists') throw e;
+      // Put there from another machine, or by a launch whose answer was lost.
+      await this.refresh();
+      story = this.storyOf(bookId);
+      if (!story || this.error) throw e;
+      // The user agreed to a comparison made without it: that holds only if it is cut in the same
+      // way and loses no chapter.
+      const cutOtherwise = diffSettings(story.settings, pickSettings(input.settings, SPLIT_FIELDS));
+      if (Object.keys(cutOtherwise).length > 0 || originals < story.originalsTotal) {
+        throw new BoardApiError(0, 'other_story', OTHER_STORY);
+      }
+      return story;
+    }
+    this.setLists([...this.state.stories.filter((s) => s.ttcBookId !== bookId), story]);
+    return story;
+  }
+
+  private async pushFolder(key: string, story: StoryView, folder: FolderManifest) {
+    const { id, ttcBookId: bookId } = story;
+    // Without numbers until the first event: only the server knows how many texts it lacks.
+    this.setActivity({ bookId, text: 'Đang đẩy chương' });
+    this.pushing = story;
+    try {
+      const answer = await this.send(key, (client) => client.push(key, id, folder.sourceMode, folder.originals));
+      this.state = { ...this.state, pushed: { ...this.state.pushed, [bookId]: folder.digest } };
+      this.setStory(answer.story);
+      return { sent: answer.sent, total: answer.total };
+    } finally {
+      this.pushing = null;
+    }
+  }
+
   // ─── Refresh ─────────────────────────────────────────────
+
+  /**
+   * Wait for the lists when they are those of an earlier run or of another key, or when newer
+   * ones are on their way. When the server does not answer, the last known ones have to do.
+   */
+  private async currentLists() {
+    await (this.running ?? (this.refreshedAt === null ? this.refresh() : null));
+  }
 
   private async runRefreshes() {
     this.cancelTimer?.();
@@ -214,7 +438,8 @@ export class BoardEngine {
       // A login made during that sync queued another: its cookie may settle an alert as well.
       await this.cookies.idle();
       if (!this.started) return 'answered';
-      if (this.deps.apiKey() !== key) return 'other-key';
+      // Also when the same key was cleared and given again: the cookies went unsynced meanwhile.
+      if (this.deps.apiKey() !== key || this.refreshedAt === null) return 'other-key';
       this.raiseAlerts();
     } catch (e) {
       if (!this.started) return 'answered';
@@ -230,13 +455,21 @@ export class BoardEngine {
     this.emit();
   }
 
-  /** The server's answer about an account it has. */
+  /** The server's answer about an account, new to it or not. */
   private setAccount(account: AccountView) {
     const { username, status } = account;
+    const { stories, accounts } = this.state;
     this.setLists(
-      this.state.stories.map((s) => (s.account === username ? { ...s, accountStatus: status } : s)),
-      this.state.accounts.map((a) => (a.username === username ? account : a)),
+      stories.map((s) => (s.account === username ? { ...s, accountStatus: status } : s)),
+      accounts.some((a) => a.username === username)
+        ? accounts.map((a) => (a.username === username ? account : a))
+        : [...accounts, account],
     );
+  }
+
+  /** The server's answer about a story it has. */
+  private setStory(story: StoryView) {
+    this.setLists(this.state.stories.map((s) => (s.id === story.id ? story : s)));
   }
 
   // ─── Alerts ──────────────────────────────────────────────
@@ -290,6 +523,11 @@ export class BoardEngine {
     }, ms);
   }
 
+  private setActivity(activity: BoardSnapshot['activity']) {
+    this.activity = activity;
+    this.emit();
+  }
+
   private save() {
     this.deps.save(JSON.stringify(this.state));
     this.emit();
@@ -308,7 +546,7 @@ export class BoardEngine {
       error: this.error,
       keyRefused: this.keyRefused,
       refreshedAt: this.refreshedAt,
-      activity: null,
+      activity: this.activity,
       alerts: this.alerts,
     };
   }

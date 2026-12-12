@@ -3,12 +3,21 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vite
 import { act, cleanup, render } from '@testing-library/react';
 import { SettingsProvider, useSettingsContext } from '@/features/settings/context/SettingsContext';
 import { storeSet } from '@/shared/utils/persistentStore';
+import type { ChapterParser } from '../utils/chapterParser';
+import { parseLocalChapters } from '../utils/localChapters';
+import { readManifest } from '../utils/originals';
 import { BoardProvider, useBoard } from './index';
 
 const invoke = vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>();
-const listen = vi.fn<(event: string, handler: () => void) => Promise<() => void>>();
+type Handler = (event: { payload: unknown }) => void;
+const listen = vi.fn<(event: string, handler: Handler) => Promise<() => void>>();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (command: string, args?: Record<string, unknown>) => invoke(command, args) }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: (event: string, handler: () => void) => listen(event, handler) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: (event: string, handler: Handler) => listen(event, handler) }));
+
+/** The real parsing, without the worker (jsdom has none). */
+const createParser = vi.fn<() => ChapterParser>();
+const disposeParser = vi.fn();
+vi.mock('../utils/chapterParser', () => ({ createChapterParser: () => createParser() }));
 
 const STORY = {
   id: 1,
@@ -68,6 +77,9 @@ const pass = async (ms: number) => {
 const type = (apiKey: string) => act(() => settings.updateGlobalSettings('boardServer', { apiKey }));
 const keysAsked = () => invoke.mock.calls.filter(([command]) => command === 'board_overview').map(([, args]) => args?.apiKey);
 const commands = () => invoke.mock.calls.map(([command]) => command);
+/** An event of the app, as Rust emits it. */
+const emit = (name: string, payload: unknown = null) =>
+  listen.mock.calls.filter(([event]) => event === name).forEach(([, handler]) => handler({ payload }));
 
 describe('BoardProvider', () => {
   beforeAll(async () => {
@@ -82,6 +94,18 @@ describe('BoardProvider', () => {
     storeSet('nk_global_settings', JSON.stringify({ boardServer: { apiKey: 'old:key' } }));
     listen.mockReset();
     listen.mockResolvedValue(() => {});
+    createParser.mockReset();
+    createParser.mockImplementation(() => ({
+      firstChapter: async () => null,
+      allChapters: async (files, opts) => parseLocalChapters(files, opts),
+      manifest: async (files, opts) => readManifest(files, opts),
+      manifestInfo: async (files, opts) => {
+        const { digest, originals } = readManifest(files, opts);
+        return { digest, count: originals.length };
+      },
+      dispose: disposeParser,
+    }));
+    disposeParser.mockReset();
     invoke.mockReset();
     invoke.mockImplementation(async (command) => {
       if (command === 'board_overview') {
@@ -166,14 +190,14 @@ describe('BoardProvider', () => {
     listen.mockResolvedValue(unlisten);
     const { unmount } = render(<App />);
     await pass(0);
-    expect(listen.mock.calls.map(([event]) => event)).toEqual(['ttc://accounts-changed']);
+    expect(listen.mock.calls.map(([event]) => event)).toEqual(['ttc://accounts-changed', 'board://push-progress']);
     invoke.mockClear();
-    listen.mock.calls[0][1]();
+    emit('ttc://accounts-changed');
     await settle();
     expect(commands()).toEqual(['ttc_list_accounts']);
 
     unmount();
-    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(unlisten).toHaveBeenCalledTimes(2);
     invoke.mockClear();
     await pass(3_600_000);
     expect(commands()).toEqual([]);
@@ -185,10 +209,55 @@ describe('BoardProvider', () => {
     listen.mockReturnValue(new Promise((resolve) => (ready = resolve)));
     const { unmount } = render(<App />);
     await settle();
-    expect(listen).toHaveBeenCalledTimes(1);
+    expect(listen).toHaveBeenCalledTimes(2);
     unmount();
     ready(unlisten);
     await settle();
-    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(unlisten).toHaveBeenCalledTimes(2);
+  });
+
+  it('pushes the folder picked for the story itself, and shows how far it is', async () => {
+    const { unmount } = render(<App />);
+    await pass(0);
+    // A folder of the global settings belongs to no story.
+    act(() => settings.updateGlobalSettings('ttcUploader', { folderPath: 'D:/khác' }));
+    expect(await board.engine!.check(7, 'u')).toEqual({ kind: 'invalid', reason: 'Chưa chọn folder cho truyện này' });
+    expect(createParser).not.toHaveBeenCalled();
+
+    const answer = invoke.getMockImplementation()!;
+    let finish: (result: unknown) => void = () => {};
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'ttc_read_folder_files') return [{ name: '1.txt', text: 'Chương 1: Một\n\nMột hai ba' }];
+      if (command === 'ttc_fetch_chapters') return { success: true, chapters: [], totalPages: 1, totalChapters: 0, currentPage: 1 };
+      if (command === 'board_push') return new Promise((resolve) => (finish = resolve));
+      return answer(command, args);
+    });
+    act(() => settings.updateBookSettings(7, 'ttcUploader', { folderPath: 'D:/truyen/7' }));
+    const check = await board.engine!.check(7, 'u');
+    expect(check).toMatchObject({ kind: 'ready', originals: 1 });
+    const argsOf = (command: string) => invoke.mock.calls.filter(([name]) => name === command).map(([, args]) => args);
+    expect(argsOf('ttc_read_folder_files')).toEqual([{ folderPath: 'D:/truyen/7' }]);
+    expect(argsOf('ttc_fetch_chapters')).toMatchObject([{ bookId: 7, account: 'u' }]);
+
+    const pushed = board.engine!.push(7, check.kind === 'ready' ? check.digest : '');
+    await settle();
+    expect(argsOf('board_push')).toEqual([
+      {
+        apiKey: 'old:key',
+        storyId: 1,
+        sourceMode: 'headings',
+        originals: [{ splitOrdinal: 1, title: 'Chương 1: Một', content: 'Một hai ba' }],
+      },
+    ]);
+    act(() => emit('board://push-progress', { storyId: 1, sent: 200, total: 450 }));
+    expect(board.snapshot?.activity).toEqual({ bookId: 7, text: 'Đang đẩy chương 200/450' });
+
+    finish({ story: STORY, sent: 450, total: 1 });
+    await act(() => pushed);
+    expect(board.snapshot?.activity).toBeNull();
+    // One parser for all, gone with the provider.
+    expect(createParser).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(disposeParser).toHaveBeenCalledTimes(1);
   });
 });

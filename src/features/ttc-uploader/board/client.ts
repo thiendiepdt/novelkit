@@ -42,13 +42,24 @@ export interface CreateStoryInput {
   settings: StorySettings;
 }
 
+/** Event of a push at work, after each batch of texts. */
+export const PUSH_PROGRESS_EVENT = 'board://push-progress';
+
+export interface PushProgress {
+  storyId: number;
+  sent: number;
+  /** Texts the server lacked when the push began: not the number of chapters. */
+  total: number;
+}
+
 /** Calls to the update-board server, through the Rust commands. The key is always the first argument. */
 export const boardClient = {
   me: (apiKey: string) => call<Me>('board_me', { apiKey }),
   overview: (apiKey: string) => call<{ stories: StoryView[]; accounts: AccountView[] }>('board_overview', { apiKey }),
   syncAccount: (apiKey: string, username: string) => call<AccountView>('board_sync_account', { apiKey, username }),
   createStory: (apiKey: string, input: CreateStoryInput) => call<StoryView>('board_create_story', { apiKey, input }),
-  updateSettings: (apiKey: string, storyId: number, settings: StorySettings) =>
+  /** Fields left out keep their value on the server. */
+  updateSettings: (apiKey: string, storyId: number, settings: Partial<StorySettings>) =>
     call<StoryView>('board_update_settings', { apiKey, storyId, settings }),
   storyAction: (apiKey: string, storyId: number, action: 'pause' | 'resume') =>
     call<StoryView>('board_story_action', { apiKey, storyId, action }),

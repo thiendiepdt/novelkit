@@ -55,6 +55,14 @@ export function bookSections(patch: Partial<SharedSettings>): {
   };
 }
 
+/** Some fields of a story's settings. */
+export function pickSettings<K extends keyof StorySettings>(
+  settings: Pick<StorySettings, K>,
+  fields: readonly K[],
+): Pick<StorySettings, K> {
+  return Object.fromEntries(fields.map((field) => [field, settings[field]])) as Pick<StorySettings, K>;
+}
+
 /** Fields of `next` that differ from `base`. */
 export function diffSettings<T extends Partial<StorySettings>>(base: StorySettings, next: T): Partial<T> {
   const fields = Object.keys(next) as (keyof T & keyof StorySettings)[];
@@ -77,7 +85,7 @@ export function mirrorPatch(
   const fields = SHARED_FIELDS.filter(
     (field) => !previous || (local[field] === previous.settings[field] && local[field] !== next.settings[field]),
   );
-  return Object.fromEntries(fields.map((field) => [field, next.settings[field]]));
+  return pickSettings(next.settings, fields);
 }
 
 export interface BoardAlert {
