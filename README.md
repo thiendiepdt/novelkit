@@ -59,6 +59,13 @@
 
 - Hỗ trợ đồng bộ tiến trình và vượt qua giới hạn CORS thông qua proxy của Rust backend.
 
+**Nổi bảng qua server** (cần API key):
+- Đưa truyện lên một server riêng: server tự đăng chương gốc lên TTC mỗi 12 giờ để truyện luôn nổi bảng, kể cả khi tắt máy. NovelKit gửi lên chương gốc, cài đặt chia chương/giá và phiên đăng nhập TTC.
+- **Cần API key do chủ server cấp**, bản công khai này không kèm key. Dán key ở Cài đặt → Server nổi bảng rồi bấm "Kiểm tra key".
+- Mở truyện, chọn "Cách đăng: Nổi bảng qua server", đặt đợt đầu và số chương mỗi lượt rồi bấm "Đưa lên server". Truyện đã ở trên server thì không đăng thẳng từ máy được; bấm "Gỡ khỏi server" để đăng cách khác (chương đã đăng trên TTC vẫn còn).
+- Thêm chương vào folder rồi bấm "Đẩy chương mới" (hoặc "Quét chương mới" cho nhiều truyện). Sửa cài đặt thì bấm "Lưu lên server"; đổi cách chia chương sẽ hỏi trước vì ghi đè chương trên TTC.
+- Phiên đăng nhập TTC hết hạn thì server dừng đăng truyện đó: NovelKit báo trên danh sách truyện, đăng nhập lại là server được gửi phiên mới.
+
 ### 📥 Trình quản lý tải xuống (Download Manager) *(Desktop only)*
 - Giao diện theo dõi tiến trình tải toàn bộ dữ liệu chương từ TiemTruyenChu (TTC).
 - Khả năng hủy tải (cancel) an toàn giữa chừng không để lại tiến trình thừa.
@@ -177,6 +184,7 @@ NovelKit sử dụng dark theme **Warm Charcoal** với các điểm nhấn màu
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Hướng dẫn đóng góp |
 | [docs/text_formatter_tech.md](docs/text_formatter_tech.md) | Chi tiết kỹ thuật Text Formatter |
 | [docs/chapter_splitter_tech.md](docs/chapter_splitter_tech.md) | Chi tiết kỹ thuật Chapter Splitter |
+| [docs/ttc_uploader_tech.md](docs/ttc_uploader_tech.md) | Chi tiết kỹ thuật TTC Uploader, gồm nổi bảng qua server |
 
 ## 🤝 Đóng góp
 

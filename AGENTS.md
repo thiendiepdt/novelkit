@@ -55,10 +55,11 @@ src-tauri/                  # Tauri Rust backend (desktop only)
 │   ├── net.rs              # Readable descriptions of outbound HTTP failures
 │   ├── novel_source.rs     # Allowlisted fetches from the AI-fill source sites (see sources/types.ts)
 │   ├── meotruyen.rs        # Mèo Truyện import API (meotruyen.com only, uploader token)
+│   ├── board_server.rs     # Update-board server (ttc.vn-converter.org): accounts, stories, chapter push
 │   └── ttc/                # TTC feature backend (modular)
 │       ├── mod.rs           # Module declarations
 │       ├── types.rs         # Serde structs for API payloads & responses
-│       ├── accounts.rs      # Account list model: ttc_accounts.json, legacy migration, /account parsing
+│       ├── accounts.rs      # Account list model: ttc_accounts.json, legacy migration, /account parsing, login moment
 │       ├── client.rs        # Shared reqwest::Client + get_session / get_session_for
 │       ├── session.rs       # Accounts as managed state, login window, account commands
 │       ├── image.rs         # Image proxy with in-memory cache
@@ -186,13 +187,21 @@ Components:
   AbandonCheckModal ("Check vô hố": reup chương 1 of ongoing stories, via useAbandonCheck)
   SyncScanModal ("Quét chương mới": stories whose folder is ahead of TTC, via useSyncScan)
   DripBookControls + DripModal ("Nổi trên bảng cập nhật": drip upload, see drip/ below)
+  BoardBookControls + BoardAlerts ("Nổi bảng qua server": the story's toolbar, the banner of the list; see board/ below)
   MeoTruyenModal ("Mèo Truyện": female stories to meotruyen.com, see meotruyen/ below)
   MeoResyncModal ("Sync Mèo Truyện": tick stories imported before and send them again in one go, via useMeoResync)
 
 Drip upload (drip/): DripProvider (App, desktop) → DripEngine, one scheduler for the plans of
 every account, saved as nk_ttc_drip. Each turn decides from the folder and TTC (steps.ts:
 resync / initial batch / one chapter / caught up) and uploads through the upload queue
-(silent jobs + waitForJob). A story is either dripping or uploaded normally, never both.
+(silent jobs + waitForJob). A story is published in one way only: normally, by drip, or by the server.
+
+Update-board server (board/): BoardProvider (App, desktop, outside DripProvider) → BoardEngine, a store
+for useSyncExternalStore saved as nk_ttc_board. The server (ttc.vn-converter.org, repo ttc-uploader)
+holds a story's original chapters, settings and TTC login and posts it to TTC every 12 hours. The
+engine keeps its lists (refreshed every 10 min), gives it the newer TTC cookies (cookieSync.ts), raises
+alerts, and runs the commands: check → launch / push (folderCheck.ts), saveSettings, pause, resume,
+remove. The desktop needs an API key issued by the server's owner (Settings → Server nổi bảng).
 
 Revenue ("Doanh thu", revenue/): RevenueProvider (App, desktop) → RevenueEngine per active account;
 RevenueTicker in the shared Header (today's hoa, counting up) → RevenueModal (days, hours, stories).
@@ -217,11 +226,11 @@ Create story (CreateBookModal → useCreateBook):
 
 **Rust backend** (`src-tauri/src/ttc/`):
 - `client.rs` — shared `TtcClient` (managed state, connection pooling) + `get_session()` (active account) / `get_session_for(app, Some(username))` helpers
-- `accounts.rs` — pure account list logic (`AccountsFile`), unit-tested without Tauri
-- `session.rs` — `TtcSession` managed state, login webview, `ttc_list_accounts` / `ttc_verify_active` / `ttc_switch_account` / `ttc_logout`
+- `accounts.rs` — pure account list logic (`AccountsFile`), unit-tested without Tauri. `logged_in_at` (epoch ms) belongs to the cookie: only a login through the window sets it, a verification of the same cookie keeps it
+- `session.rs` — `TtcSession` managed state, login webview, `ttc_list_accounts` / `ttc_verify_active` / `ttc_switch_account` / `ttc_logout`; `account_for` hands the cookie to Rust code only
 - `image.rs` — `TtcImageCache` + `ttc_proxy_image` (CORS bypass via Rust fetch)
 - `books.rs` — `ttc_fetch_books`, `ttc_fetch_html`, `ttc_submit_multipart`, `ttc_create_story`, `ttc_delete_story`, `ttc_upload_cover`
-- `chapters.rs` — `ttc_fetch_chapters`, `ttc_parse_chapters`, `ttc_upload_chapters`, `ttc_download_chapter`, `ttc_download_all_chapters`
+- `chapters.rs` — `ttc_fetch_chapters`, `ttc_parse_chapters`, `ttc_upload_chapters`, `ttc_download_chapter`, `ttc_download_all_chapters`. `read_batch_reply` decides what TTC's answer to a batch means (posted / wait / token rejected → fetch new tokens, at most twice / refused); an HTML answer, even with a 2xx, is a refusal (the login page of an expired session)
 - `revenue.rs` — `ttc_fetch_purchases` (one page of `/thong-bao?type=purchase` for a named account), `revenue_read` / `revenue_write` (opaque JSON files `revenue/<username>/{sync,YYYY-MM}.json`, names validated)
 - `session.rs` emits `ttc://accounts-changed` (the `AccountsView`) on every account change; `useActiveTtcAccount` follows it
 - `utils.rs` — `ttc_open_folder`, `sanitize_filename`
@@ -232,6 +241,9 @@ Create story (CreateBookModal → useCreateBook):
 - `agy.rs` — `agy_generate_json`, `agy_status`. Runs `agy` (path from settings, else PATH, else `%LOCALAPPDATA%\agy\bin`) once per call in an empty temp folder, no console window, never `--dangerously-skip-permissions`. The prompt goes in on **stdin** (`--input-format stream-json`, one `{"event":"user","message":{"role":"user","content":…}}` line), never on the command line (the Mèo Truyện prompt can pass the 32K Windows limit); the answer is the `result` event of `--output-format stream-json`. Afterwards `agy conversations clean -y <id>` deletes the one conversation agy reported, and the temp folder goes. Live check: `cargo test --lib agy::tests::live -- --ignored`.
 - `meotruyen.rs` — `meotruyen_genres`, `meotruyen_import_open` / `_send` / `_finalize`, `meotruyen_token_source`. The origin is fixed (`https://meotruyen.com`); the token (settings, else the `MEOTRUYEN_TOKEN` environment variable) only ever goes in the `Authorization` header and never into an error. Errors come back as the site's `{ status, code, message, details }`.
 - All of them reuse the shared `reqwest::Client` via `ttc::client::get_client()`. Adding a source means: a host in `TEXT_SOURCES` (Rust), a branch in `sources/detect.ts`, a parser in `sources/parse.ts`, and a line in the `#[ignore]` live test.
+
+**Update-board server** (`board_server.rs`, outside `ttc/`, reached through `ttc-uploader/board/`):
+- Commands `board_me`, `board_overview`, `board_sync_account`, `board_create_story`, `board_update_settings`, `board_story_action`, `board_remove_story`, `board_push` (emits `board://push-progress`). The origin is fixed (`https://ttc.vn-converter.org`; a debug build takes `NOVELKIT_BOARD_ORIGIN` instead, to test against a local server). The API key goes only in the `Authorization` header and never into an error or a log; its own client follows no redirect (a 307 would carry the cookie elsewhere). `board_sync_account` takes a username: the cookie is read in Rust and goes to the server only. Errors come back as `{ status, code, message, details }`.
 
 **AI settings** live in `AppSettings.ai` (`features/settings/types.ts`): engine (`api` | `agy`); for `api` the provider (`gemini` | `openai`) and per provider `apiKey` / `model` / `baseUrl`; for `agy` its `model` (empty = agy's default) and `path` (empty = find it). Every AI call goes through `generateJson(ai, system, user)` in `ttc-uploader/ai/client.ts`, which picks `ai_generate_json` or `agy_generate_json`. They are global only (never per-book) and stored with the other settings (`user_data.json` on desktop, see below). The Mèo Truyện token is `AppSettings.meoTruyen.token`, global only as well.
 
@@ -395,6 +407,18 @@ TTC filters upload and create-story requests whose User-Agent does not look like
 
 #### 6b. Persisted Frontend State
 Use `usePersistentState` (or `storeGet` / `storeSet` from `shared/utils/persistentStore`), never `localStorage` directly. On desktop the values live in `user_data.json` (Rust `user_store`), loaded into memory by `initPersistentStore()` in `main.tsx` before the first render; on the web they stay in localStorage. The first desktop run copied every localStorage key into the file and left localStorage untouched (older versions still read it).
+
+#### 6c. Update-Board Server (`ttc-uploader/board/`)
+The server's copy of a published story is the real one. Rules that are easy to break:
+- **Settings go up only on "Lưu lên server"** (`engine.saveSettings`). The per-book settings of a listed story mirror the server's (`mirrorPatch`); a toolbar edit stays local and shows as "Chưa lưu", so a change of a global setting or a push never re-cuts what is already on TTC. Every change of a split field (`SPLIT_FIELDS`) asks first, whatever `originalsOnTtc` says: it is up to 10 minutes old while the server posts. The stored `StoryView` is the base that tells an unsaved edit from an old value, so the lists change only through `BoardEngine.setLists`; a story that leaves them writes the server's last values over unsaved edits, because a normal upload must cut like the chapters on TTC.
+- **A lock is `engine.lockReason(bookId) !== null`, never "the story is in the list"**: also while it is being launched, and while the server "may have it" (a create that got no clear refusal; kept until a refresh succeeds). Every place that posts to TTC asks it (upload toolbar, drip at the start of an evaluation and again before `enqueue`, "Quét chương mới", "Check vô hố"); a new one must too. The lists are saved (`nk_ttc_board`), so the lock holds offline and across restarts.
+- **`check` → `launch` / `push` carry a `digest`** of what the user agreed to: the folder (`sourceMode`, ordinals, titles, contents), the six split settings it was compared with, and the server's `originalsTotal`. The engine rebuilds it and refuses with `check_again` when it differs; never push without it.
+- The cookie never reaches the webview: `board_sync_account` takes a username and Rust reads the cookie. The API key is sent only in an `Authorization` header to the fixed origin. `NOVELKIT_BOARD_ORIGIN` counts in debug builds only.
+- Whole chapters are sorted, not their parts (`parseLocalChapters`, name mode), and the server cuts the originals itself: both must give the same chapter numbers, or chapters on TTC get overwritten (see 6d).
+- A reply to an upload batch that is HTML (even HTTP 200) is a failure: the login page of an expired session. Never count an unclear reply as posted (`read_batch_reply`).
+
+#### 6d. Code Copied From or To the ttc-uploader Repo
+`ttc-uploader/shared/split/` holds copies of `chapter-splitter/utils/splitter.ts`, `text-formatter/utils/formatter.ts`, `shared/utils/regex.ts`, and (for tests only, `oracle.ts`) `parseLocalChapters` / `applyChapterPrices` of `utils/localChapters.ts`; `readOriginals` / `naturalTitleSort` of `utils/originals.ts` exist in both; `board/types.ts` is a copy of that repo's `shared/types.ts`. After touching any of them, make the same change in the other repo and run its tests (`npm test` in PowerShell; `shared/split/equivalence.test.ts` compares the server's cut with `parseLocalChapters`). Details: "Update-board server" in `docs/ttc_uploader_tech.md`.
 
 #### 7. Tauri Managed State in TTC Backend
 Three structs are registered as Tauri managed state for the TTC feature:

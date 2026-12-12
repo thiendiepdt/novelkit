@@ -10,6 +10,7 @@ TTC Uploader provides a desktop GUI to:
 - **Edit** book metadata (title, author, category, status, cover image)
 - **Upload** chapters from local `.txt` files (all, append, or range modes)
 - **Download** individual chapters or entire books (single file, chunked, or per-chapter)
+- **Publish through the update-board server** (an API key from the server's owner): the server posts the story to TTC every 12 hours, see "Update-Board Server"
 
 This feature is **gated to Tauri desktop only** — the web build shows a "desktop only" placeholder.
 
@@ -49,7 +50,7 @@ The TTC backend is structured into domain-focused modules:
 src-tauri/src/ttc/
 ├── mod.rs          # Module declarations
 ├── types.rs        # Serde structs for API payloads & responses
-├── accounts.rs     # Account list model (ttc_accounts.json), legacy migration, /account parsing
+├── accounts.rs     # Account list model (ttc_accounts.json), legacy migration, /account parsing, login moment
 ├── client.rs       # Shared reqwest::Client + get_session / get_session_for
 ├── session.rs      # Accounts as managed state, login window, account commands
 ├── image.rs        # Image proxy with in-memory cache
@@ -57,6 +58,8 @@ src-tauri/src/ttc/
 ├── chapters.rs     # Chapter commands: fetch, parse, upload, download
 └── utils.rs        # OS file manager opener, filename sanitization
 ```
+
+Outside `ttc/`, `src-tauri/src/board_server.rs` holds the calls to the update-board server (see "Update-Board Server"); `accounts.rs` and `session.rs` give it the cookie (`TtcSession::account_for`, Rust only).
 
 ### Key Design Decisions
 
@@ -73,8 +76,8 @@ src-tauri/src/ttc/
 | Command | Module | Description |
 |---------|--------|-------------|
 | `ttc_open_login` | session | Clear the TTC webview cookies, open the login window |
-| `ttc_check_session` | session | Poll: `waiting` / `closed` / `added` (cookie verified on `/account`, account added or refreshed, made active) |
-| `ttc_list_accounts` | session | Saved accounts + active, no network |
+| `ttc_check_session` | session | Poll: `waiting` / `closed` / `added` (cookie verified on `/account`, account added or refreshed, made active, `loggedInAt` set to now) |
+| `ttc_list_accounts` | session | Saved accounts + active, no network; each with `loggedInAt` (null when unknown) |
 | `ttc_verify_active` | session | Check the active cookie on `/account`; a rejected one is marked `needsLogin` |
 | `ttc_switch_account` | session | Make an account active, then verify it |
 | `ttc_logout` | session | Forget an account (default: active); the next becomes active |
@@ -84,12 +87,20 @@ src-tauri/src/ttc/
 | `ttc_upload_cover` | books | Upload cropped cover image |
 | `ttc_fetch_chapters` | chapters | Fetch paginated chapter list |
 | `ttc_parse_chapters` | chapters | Parse `.txt` files from a local folder |
-| `ttc_upload_chapters` | chapters | Upload chapters with progress events |
+| `ttc_upload_chapters` | chapters | Upload chapters with progress events; renews rejected upload tokens (see "Batch replies") |
 | `ttc_download_chapter` | chapters | Download single chapter content |
 | `ttc_download_all_chapters` | chapters | Download all chapters with multi-threading |
 | `ttc_proxy_image` | image | Fetch poster image via Rust to bypass CORS |
 | `ttc_read_local_file` | image | Read a local file as bytes |
 | `ttc_open_folder` | utils | Open folder in OS file manager |
+| `board_me` | board_server | Who the API key belongs to (Settings: "Kiểm tra key") |
+| `board_overview` | board_server | Stories and TTC accounts of the key's owner, fetched together |
+| `board_sync_account` | board_server | Send the cookie of a local account (takes the username; Rust reads the cookie) |
+| `board_create_story` | board_server | Put a story on the server with its settings |
+| `board_update_settings` | board_server | Save the changed settings of a story |
+| `board_story_action` | board_server | `pause` / `resume` a story (anything else is refused without a request) |
+| `board_remove_story` | board_server | Take a story off the server (chapters on TTC stay) |
+| `board_push` | board_server | Push the original chapters of a folder; emits `board://push-progress` |
 
 ## Hook API
 
@@ -131,7 +142,22 @@ UploadQueueContext (React context, wraps entire app)
 | **Cancellation via event** | Frontend emits `ttc://cancel-upload-{jobId}`, Rust listens with `AtomicBool` flag and checks it during delays |
 | **Native notifications** | Uses `tauri-plugin-notification` on desktop, Web Notification API on web — fires on job completion or error |
 | **Types split** | `UploadProgressEvent` (Rust event shape with `job_id`) vs `UploadProgress` (UI-facing shape with `'idle'`/`'pending'` states) |
-| **Stop on first failed batch** | A rejected batch (TTC `success:false`, non-2xx, or network error) aborts the job: Rust emits a final `status: "error"` event and returns `Err("Chương a–b: <TTC server message>")`. The queue stores it as `job.error`, which `UploadQueueManager`, `UploadToolbar` and the native notification all display, so the user sees *why* the upload stopped |
+| **Stop on first failed batch** | A rejected batch (TTC `success:false`, non-2xx, an HTML page instead of an answer, or network error) aborts the job: Rust emits a final `status: "error"` event and returns `Err("Chương a–b: <TTC server message>")`. The queue stores it as `job.error`, which `UploadQueueManager`, `UploadToolbar` and the native notification all display, so the user sees *why* the upload stopped |
+
+### Batch replies (`read_batch_reply`, `chapters.rs`)
+
+Each batch of up to 100 chapters is posted and TTC's answer decides what happens next. It follows the same rules as the server's twin (`isTokenRejection`, `parseWaitSeconds`), so both sides treat TTC alike. Nothing is counted as posted unless it clearly is.
+
+| TTC answers | Meaning |
+|-------------|---------|
+| 2xx, body starts with `<` | Refused: "TTC trả về trang web thay vì kết quả, có thể phiên đăng nhập đã hết hạn". TTC answers an expired session with its login page and a 200; counting that as posted would lose every remaining batch without a word |
+| 2xx, empty or plain text | Posted (as before) |
+| 2xx JSON object with `success: true` | Posted; `newNonce`, when present, replaces the nonce |
+| 2xx JSON object otherwise | by its `message`: "chờ Ns" → wait; mentions csrf / nonce / token → tokens rejected; else Refused with the message (never the raw body, it may carry a nonce) |
+| non-2xx | the `message` of the body is read the same way; HTTP 429 or "quá nhanh" also counts as wait; HTTP 403 / 419 means tokens rejected; else Refused (`describe_http_failure`) |
+| a body lost mid-read | the batch fails: an unread answer is never counted as posted |
+
+A wait sleeps N+2 seconds (cancel is seen each second) and the batch is posted again, up to `WAIT_MAX` = 3 times. Rejected tokens: `/dang-chuong/{id}` is loaded again for a new CSRF token and nonce (`TOKEN_REFETCH_MAX` = 2 times per batch, the page load itself retried as described under "Check vô hố"), then the batch is posted again. A cancel is honoured before every request and during the refetch.
 
 ### Related files
 
@@ -157,11 +183,18 @@ Upload Flow (Queue-based):
     → Sort "Tên chương"/"Thứ tự file": files joined and split on "Chương X" headings
     → Sort "Thứ tự file" + "Dòng đầu = tên chương": each file is one chapter,
       first non-empty line is the title (splitFilesByFirstLine)
+    → "Tên chương" then sorts the WHOLE chapters by title (naturalTitleSort) and only then lays out
+      their parts, so two chapters with the same title never interleave their parts
+      (utils/localChapters.ts; the server of "Update-Board Server" cuts the same way)
     → ParsedChapter[] rendered in UI
+  A story the update-board server publishes (engine.lockReason) is shown in mode "Nổi bảng qua server":
+    no upload button here, its folder goes to the server instead
   useTtcChapters.handleUpload()
     → addJob(options, bookTitle) into UploadQueueContext
     → UploadQueueContext.processNextJob()
       → invoke('ttc_upload_chapters', { options, jobId })
+      → Backend posts batches of ≤100 chapters; each answer is read by read_batch_reply
+        (wait, renew tokens, or refuse: see "Batch replies")
       → Backend emits 'ttc://upload-progress' events with job_id
       → Context updates matching job's progress
     → On completion/error: native notification + status update
@@ -270,6 +303,8 @@ The app keeps every TTC account the user logged into; one is active at a time (`
 - **Pinned jobs**: `UploadOptions.account` / `DownloadAllOptions.account` are set to the active username when a job is queued; `ttc_upload_chapters`, `ttc_download_all_chapters` (and the `ttc_fetch_chapters` / `ttc_download_chapter` calls it makes) resolve the cookie with `get_session_for`. A job whose account was logged out fails with a message naming the account. The queues show `@username` per job.
 - **Switching** remounts `TtcWorkspace` (keyed by username), so nothing of the previous account survives in the UI.
 - **Expired account**: marked `needsLogin`, never deleted; "Đăng nhập lại" opens the login window and the new cookie replaces the old one for the same username.
+- **Login moment**: `loggedInAt` (epoch ms) is set when a login through the window is accepted and belongs to that cookie; verifying the same cookie keeps it, accounts saved before it existed have none. The update-board server compares it with its own to decide whether this machine's cookie is newer ("Cookie sync" in "Update-Board Server").
+- **Cookies stay in Rust**: the frontend gets `{ username, displayName, needsLogin, loggedInAt }`; `board_sync_account` takes only the username and reads the cookie (`TtcSession::account_for`).
 
 ## Settings Store (desktop)
 
@@ -302,7 +337,8 @@ AbandonCheckModal → useAbandonCheck
 ```
 
 - The folder is split in a Web Worker (`utils/localChapters.worker.ts` via `utils/chapterParser.ts`; only chapter 1 comes back): splitting a 1000-chapter novel takes about a second, which froze the modal when it ran on the main thread story after story.
-- `utils/localChapters.ts` holds the folder → chapters parsing and the VIP price rules, shared with `useTtcChapters`, so the re-uploaded chapter 1 is exactly what "Đồng bộ" would upload.
+- `utils/localChapters.ts` holds the folder → chapters parsing and the VIP price rules, shared with `useTtcChapters`, so the re-uploaded chapter 1 is exactly what "Đồng bộ" would upload. In name-sort mode whole chapters are sorted before their parts are laid out, so chapter 1 is the first original chapter by title.
+- A story the update-board server posts is left alone, with the reason in the row: a listed story that is `running`, or one that is locked without being listed (being launched, or the server may have it). A listed story that is paused, caught up or failed is not being posted and is checked as usual.
 - `utils/abandon.ts`: `ABANDON_DAYS` (12), day count and risk level. Only stories at least N days without a chapter are preselected (default `DEFAULT_REUP_FROM_DAYS` = 7, adjustable in the modal, kept in localStorage `nk_ttc_reup_from_days`). The rule lives on TTC; change the constant if TTC changes it.
 - Several reup jobs start back to back, and TTC has answered `/dang-chuong/{id}` with HTTP 500 in that situation. `ttc_fetch_upload_tokens` retries connection errors, 5xx and 429 (3 attempts, 3s then 6s) and logs the status and body of every failure. A failed reup can be selected and queued again from the modal.
 - `addJob` of the upload queue returns the job id, so the modal shows the status of the jobs it queued.
@@ -338,13 +374,24 @@ SyncScanModal → useSyncScan
       first changed chapter X    → 'changed'  upload X..end of the folder (overwrite), NOT preselected;
                                               the row shows the first differing titles
       otherwise                  → 'synced'   (says when TTC has more chapters than the folder)
-  Upload → addJob(chapters, price rules of the book, pinned to the active account) per story
+  a story the update-board server publishes (listed by the engine) is not compared by this code:
+    busy with a command of the engine                     → 'server-busy'
+    refresh at the start of the scan failed               → invalid, with its error text
+    otherwise engine.check(book, account) (folder vs server vs TTC):
+      same                                               → 'synced'
+      only new chapters / folder changed                 → 'server-new'
+      overwrite or shrink (what the push would destroy)  → 'server-changed'   NOT preselected (only 'new' and 'server-new' are)
+  a story locked without being listed (being launched, or the server may have it) → invalid with the lock text
+  Upload → addJob(chapters, price rules of the book, pinned to the active account) per story;
+           engine.push(book, digest) for 'server-new' / 'server-changed' (it goes to the server, never to TTC)
 ```
 
 - `compareChapters` is the analysis the "So sánh & Upload" tab always used (same position, title or > 3% word count difference), moved out of `ResyncComparisonTable` so the scan and the tab cannot disagree. The tab now resets its page while rendering instead of in an effect (same behavior; `react-hooks/set-state-in-effect`).
 - `utils/ttcLists.ts`: `fetchAllBooks(status)` and `fetchAllChapters(bookId)`, shared with the abandon check and the sync page.
-- The worker (`localChapters.worker.ts`) gained `allChapters`; only the chapters to upload are kept in the row.
-- Filter tabs (Tất cả / Chương mới / Chưa đồng bộ / Đã đồng bộ / Lỗi) only change what is shown: "Chọn tất cả" applies to the open tab, picks made in other tabs stay and are uploaded too.
+- The worker (`localChapters.worker.ts`) gained `allChapters`, `manifest` and `manifestInfo` (the folder as original chapters, and their digest and count only: the text of a long novel does not cross back); only the chapters to upload are kept in the row.
+- The scan refreshes the server's lists first and settles them before the first story. At the button each selected story is looked at again: one the server took since the scan is skipped and the notice says how many.
+- Pushes to the server run through the engine's command queue, which also lists the busy stories, so a row shows a push that another scan or page started. Each outcome is told on its row; when the user closed the modal (or scanned again) before the end, one desktop notification tells the whole batch. A push whose digest no longer holds (`check_again`, or the story left the server) can only be offered again by a new scan. A push is allowed when the story has unsaved local settings: it sends chapters only, and the server cuts with its saved ones.
+- Filter tabs (Tất cả / Chương mới / Chưa đồng bộ / Đã đồng bộ / Lỗi) only change what is shown: "Chọn tất cả" applies to the open tab, picks made in other tabs stay and are uploaded too. A push to the server sits in the tab of the upload it replaces (`server-new` with "Chương mới", `server-changed` with "Chưa đồng bộ").
 
 ## Revenue ("Doanh thu")
 
@@ -375,7 +422,7 @@ revenue/
 
 ## Drip Upload ("Nổi trên bảng cập nhật")
 
-TTC lists the stories that just got a chapter on its update board. Uploading 300 chapters at once puts a story there once; dripping them keeps it there. Per story, the sync page offers "Cách đăng": **Đăng ngay** (the normal upload) or **Nổi trên bảng cập nhật**. Only one is active: a story with a drip plan has no upload button, and drip cannot start while a normal upload of the story is queued or running.
+TTC lists the stories that just got a chapter on its update board. Uploading 300 chapters at once puts a story there once; dripping them keeps it there. Per story, the sync page offers "Cách đăng": **Đăng ngay** (the normal upload) or **Nổi trên bảng cập nhật**. Only one is active: a story with a drip plan has no upload button, and drip cannot start while a normal upload of the story is queued or running. A third way, "Nổi bảng qua server", excludes both (see "Update-Board Server"): a story the server publishes or may publish cannot be dripped, and a plan whose story gets locked stops with "Truyện đang được đăng qua server nổi bảng" (`DripDeps.onServer`, asked at the start of an evaluation and again right before the upload is queued).
 
 ```
 DripProvider (App, desktop) → DripEngine (drip/dripEngine.ts), saved in the user data store (nk_ttc_drip)
@@ -400,6 +447,141 @@ DripProvider (App, desktop) → DripEngine (drip/dripEngine.ts), saved in the us
 - **Other bulk tools.** "Quét chương mới" leaves drip stories alone (it would upload their new chapters at once). "Check vô hố" may still reup chapter 1 of them.
 - Upload queue: `addJob(options, title, { silent })` (no desktop notification per drip post) and `waitForJob(id)` (resolves when the job is done, failed, cancelled or removed while pending).
 - **Limitation:** it runs only while NovelKit is open.
+
+## Update-Board Server ("Nổi bảng qua server")
+
+A third way to publish a story, next to "Đăng ngay" and the drip above. NovelKit hands the story to the server `https://ttc.vn-converter.org` (repo `ttc-uploader`, a Cloudflare Worker): its original chapters (not split by word count), its settings and the TTC login. The server cuts the chapters with those settings and posts them to TTC every 12 hours, NovelKit closed or not; TTC stays the state (a chapter on TTC that differs from the server's is overwritten by it). It needs an API key issued by the server's owner: Settings → "Server nổi bảng" (`AppSettings.boardServer.apiKey`, global only, plain text in `user_data.json`; "Kiểm tra key" calls `board_me`).
+
+```
+src/features/ttc-uploader/board/        BoardProvider (App, desktop) sits outside DripProvider, which asks it for the locks
+├── boardEngine.ts    BoardEngine: lists, locks, commands, alerts. A store for useSyncExternalStore, saved as nk_ttc_board
+├── cookieSync.ts     which TTC cookies go to the server
+├── boardState.ts     the 10 shared settings, mirrorPatch / diffSettings, alertsOf, the saved state
+├── folderCheck.ts    checkFolder, readFolder, agreementOf (the digest)
+├── client.ts         boardClient: invoke wrapper, BoardApiError, isRefusal, describeBoardError
+├── format.ts         badge, next turn, texts of a push and of its risks
+└── types.ts          copy of the server's shared/types.ts
+BoardProvider.tsx     wires the engine to the settings, the accounts-changed and push-progress events
+components/BoardBookControls.tsx   toolbar of an open story in mode "Nổi bảng qua server"
+components/BoardAlerts.tsx         banner above the book list
+src-tauri/src/board_server.rs      the HTTP calls, the push
+```
+
+### Flow
+
+```
+check(bookId, account)                       sends nothing that changes the server
+  wait for lists of this key (refresh) → read folder (worker manifestInfo, cut with the settings the SERVER has
+  for a listed story, this machine's for a new one) → (unless `same`) every chapter on TTC (fetchRemote) → compareChapters
+  → invalid { reason } | same (nothing changed since this machine's last push) | ready { digest, newCount, overwrite, shrink }
+  the toolbar asks first when overwrite (chapters on TTC the push replaces) or shrink (folder has fewer than the server keeps)
+
+launch(…, digest)   ("Đưa lên server")     commands run one after another, whatever fails
+  agreedFolder   lists current, folder read again, agreementOf(...) === digest, else check_again
+  giveCookie     board_sync_account unless the server has the account with status ok
+  createStory    POST /api/stories { account, ttcBookId, title, settings: 10 shared + initialBatch + perTurn }
+                 story_exists → goes on only if the server's story is cut the same way and has no more originals than the folder
+  pushFolder     board_push
+
+push(bookId, digest)   ("Đẩy chương mới", "Quét chương mới")   the same agreedFolder, then pushFolder, no create
+
+board_push (Rust)
+  sha256 of each content → POST …/contents/check (≤10 000 hashes a call) → { missing }
+  POST …/contents in batches of ≤100 items and ≤4 000 000 bytes of JSON as sent (the server takes 4 MiB); event board://push-progress after each
+  POST …/originals { sourceMode, originals: [{ splitOrdinal, title, hash }] } pins the whole list
+  missing_contents → start again from the check, once; 409 conflict on the pin → once more
+  every call: up to 3 tries, 2 s apart, when the server was not reached, answered 5xx or the reply was lost (all are idempotent); a 4xx is final
+  refused before any request: an empty folder (pinning [] would wipe the story), a chapter that cannot fit a request alone
+```
+
+- `sent` counts the texts the server lacked (equal contents are sent once), `total` all original chapters. The progress event's `total` is the texts to send, not the chapters.
+- `pushed[bookId]` is the digest of the folder last pushed from this machine; it is cleared when a push starts and set when the answer comes, so a push with no answer is never taken for done. `check` says `same` only when it equals the folder's digest and the server's `originalsTotal` equals the count.
+- **`digest`** (`agreementOf`) = the folder (`sourceMode` + every original's ordinal, title and content, hashed by `cyrb53`: it only tells "changed", the hash the server gets is sha256 from Rust) + the six split settings the check compared with + the server's `originalsTotal` (null: not listed). It stands for everything the user agreed to. `launch` and `push` rebuild it and refuse with `check_again` when it differs, so the engine enforces the agreement, not the UI.
+- A push of a story with unsaved local settings is allowed: it sends chapters only, the server cuts with its own saved settings, and `check` compared with exactly those.
+- Every command (`check` excluded) is given the key it starts with; it stops with `key_changed` when the key changes before a request or before its answer is used. Switching to another user's key replaces the stored lists (one machine belongs to one uploader).
+
+### Lists, refresh, alerts
+
+`board_overview` fetches `/api/stories` and `/api/accounts` together. The engine asks every `REFRESH_MS` (10 min), at start, when a story is opened (`handleSelectBook`), when a scan starts, and when the key changes (typed keys settle for 800 ms, so a half-typed key is not sent). Calls made while one is at work share one more question after it; an answer asked for before the lists changed (`version`) is dropped, and the engine asks again. After a successful refresh it syncs the cookies, then raises alerts.
+
+Alerts (`alertsOf`): an account `needs_login` ("Cần đăng nhập lại TTC", button "Đăng nhập lại"), and a story in `error` ("Nổi bảng qua server đã dừng", button "Mở truyện"; not when its account needs a login: one alert, not two). Each is shown in `BoardAlerts` while it holds; the desktop notification goes out once per alert (`alerted` is saved; a key leaves it when the incident is over).
+
+### Cookie sync
+
+`CookieSync` offers the server the TTC cookies of this machine for the accounts the server already has. Only usernames pass through JS; `board_sync_account` reads the cookie in Rust and sends `{ cookie, userAgent, displayName, loggedInAt }` (`loggedInAt` only when known; if the server refuses it as a time in the future, because this machine's clock is fast, it is sent once more without it). The server checks the cookie with TTC.
+
+| When | Sent | Not sent |
+|------|------|----------|
+| After every successful refresh (start, 10 min, story opened, scan started, key changed) | an account the server has, when the server marks it `needs_login` or the local `loggedInAt` is newer than the server's | the local login is `needsLogin` (TTC refused it already); the local `loggedInAt` is unknown while the server's account is ok; an account the server does not have |
+| `ttc://accounts-changed` (login, switch, logout, verification) | the same rule, at once | before the first successful refresh with this key: until then the known accounts may be another user's |
+| Launch (`giveCookie`) | the story's account when the server lacks it or has it not ok | the server has it ok, and the lists are for this key |
+
+An offer is remembered as (username, `loggedInAt`) per key and made once. It counts when the server answered it (accepted, or refused with a 4xx other than 401); a lost reply, a 5xx or a 401 does not, and the next sync offers it again. Syncs run one after another, and the launch waits for the one at work (it may be bringing the same cookie).
+
+The login moment (`TtcAccount.logged_in_at`, epoch ms, in `ttc_accounts.json`, shown to JS as `loggedInAt`) is set only by a login through the login window (`ttc_check_session`). It belongs to the cookie: verifying the same cookie keeps it, a different cookie without a login (`ttc_verify_active`, a legacy file) has none (`null`). Accounts saved before it existed have none either.
+
+### Locks
+
+A story is locked when `engine.lockReason(bookId) !== null`. It is the lock, not "the story is in the list", because the server may have a story this machine cannot see:
+
+| Reason | While |
+|--------|-------|
+| `LAUNCH_LOCK` | a launch of the story waits or runs |
+| `STORY_LOCK` | the story is in the lists (saved, so it holds offline and after a restart) |
+| `MAYBE_LOCK` | `maybeOnServer`: a create got no clear refusal (lost reply, 5xx, `story_exists`), until a refresh succeeds or "Bỏ liên kết trên máy này" (`forget`, offered only when there is no key or the key is refused) |
+
+| Who asks | Effect |
+|----------|--------|
+| `TtcUploaderPage` | the story opens in mode "Nổi bảng qua server" (`uploadMode = 'server'`), the other two modes are disabled with the lock text, and the toolbar has no upload button |
+| `BoardBookControls` | the reverse: a launch is refused while a normal upload of the story is queued or running, or a drip plan exists; a listed story's push is refused while its settings have unsaved edits |
+| `DripEngine` (`onServer`) | asked at the start of `evaluate` and again right before `enqueue` (the lists may change while the folder and TTC are read); the plan stops with an error |
+| `useSyncScan` | a listed story is compared with the server and pushed to it (rows `server-new`, `server-changed`, `server-busy`); a lock without the story listed is `invalid` with the lock text; `enqueue` asks again and skips (`locked`) a story the server took since the scan |
+| `useAbandonCheck` | a listed story that is `running` is left alone; a paused, caught up or failed one is checked as usual; a lock without the story listed is left alone with its text |
+
+Known gap: a normal upload already queued or running when a refresh finds the story on the server is not stopped (it needs a second machine to happen); the queue in the header still shows and cancels it.
+
+### Settings: three copies
+
+A story's settings live in three places, and the difference between them is what the toolbar shows:
+
+| Copy | Where | Written by |
+|------|-------|------------|
+| Server value | `StoryView.settings` in the engine's lists (`nk_ttc_board`) | the server's answers only |
+| Local working copy | the per-book settings (`splitter`: `maxWords`, `minWords`, `roundUp`; `ttcUploader`: the other seven of `SHARED_FIELDS`), what the upload toolbar edits | the user, and the engine mirroring the server (`mirrorPatch`) |
+| Unsaved edit | the local copy where it differs from the server value (`diffSettings`); for `initialBatch` / `perTurn`, which exist only on the server, the state of `BoardBookControls` (`paceEdits`) | the user |
+
+- The server's values are the story's real ones. A story seen for the first time takes all ten as per-book values (also the equal ones), so a later change of a global setting is not mistaken for an edit of it. After that the local copy takes only the fields the server changed, and not a field with an unsaved edit (it differs from what the server gave last). While a save is on its way (`saving`), a value that comes back as sent is the server taking it, so the local copy is not overwritten with it.
+- Sent only by "Lưu lên server" (`saveSettings`: the changed fields, `PUT …/settings`). A change of a split field (`SPLIT_FIELDS`) always asks first, whatever `originalsOnTtc` says, because it recuts everything and overwrites the chapters on TTC that differ. "Hoàn tác" (`undoSettings`) puts the server's values over the local copy.
+- Removing a story ("Gỡ khỏi server": chapters on TTC stay) or finding that it left the lists (removed on the web, 404) writes the last server values over unsaved edits: a later normal upload must cut like what is on TTC.
+- "Sắp xếp" and "Dòng đầu = tên chương" (`localSortMode`, `fileFirstLineTitle`) are not server settings: they decide how the folder is read into originals, and a change means the folder has to be pushed again.
+
+### Copies of the ttc-uploader repo
+
+The server cuts the originals itself, with its own copy of the splitting code. The two sides must give the same chapters, in the same order and numbered the same way, or chapter numbers shift on TTC and the chapters in between are overwritten.
+
+| NovelKit | ttc-uploader | Source |
+|----------|--------------|--------|
+| `chapter-splitter/utils/splitter.ts` (every part carries `chapterIndex`, the source chapter) | `shared/split/splitter.ts` | NovelKit |
+| `text-formatter/utils/formatter.ts`, `shared/utils/regex.ts` | `shared/split/formatter.ts`, `regex.ts` | NovelKit |
+| `utils/localChapters.ts`: `parseLocalChapters`, `applyChapterPrices` | `shared/split/oracle.ts` (tests only: the answer the server's cut is compared with) | NovelKit |
+| `utils/syncCompare.ts`: `compareChapters` | `shared/sync/compare.ts` (reshaped) | NovelKit |
+| `utils/originals.ts`: `readOriginals`, `naturalTitleSort` | `shared/split/originals.ts` | the same function in both; each header names the other repo as the source, so change both |
+| `board/types.ts` | `shared/types.ts` | ttc-uploader |
+
+After a change, make it in the other repo too and run its tests from PowerShell (`npm test`); `shared/split/equivalence.test.ts` cuts the same folders with the server's `planParts` and with `parseLocalChapters` and compares every part. The headers of the copies name the commit they were taken from.
+
+`readOriginals` runs the real splitter with splitting off, so each part is a whole chapter; `splitOrdinal` is the position in the folder before sorting by name (`splitFromChapter` is compared with it). In name mode (`localSortMode: 'name'`) `parseLocalChapters` and the server both sort whole chapters by `naturalTitleSort` and only then lay out their parts; sorting the parts one by one would interleave the parts of two chapters of the same title.
+
+### Related files
+
+| File | Purpose |
+|------|---------|
+| `board/boardEngine.ts` | lists, locks, commands, refresh, alerts |
+| `board/folderCheck.ts`, `utils/originals.ts` | what a push would do; the folder as originals and its digest (worker: `manifest`, `manifestInfo`) |
+| `components/BoardBookControls.tsx` | launch, push, save, pause, remove; asks before anything destructive |
+| `components/BookCard.tsx` | "Qua server" badge and the story's status |
+| `src-tauri/src/board_server.rs` | the commands and the push |
+| `features/settings/components/BoardServerSettingsSection.tsx` | the API key |
 
 ## Mèo Truyện ("Đăng lên Mèo Truyện")
 
@@ -450,4 +632,6 @@ TTC checks the requests of its chapter upload (`/luu-cac-chuong`) and create-sto
 5. **Upload queue is in-memory only**: Pending jobs are lost on app restart
 6. **AI key storage**: the AI API key is kept with the other settings in `user_data.json` in the app data dir (plain text, this machine only)
 7. **Source sites can change**: the AI fill reads unsigned web pages/endpoints; a layout or anti-bot change on Fanqie / QQ / Qidian breaks that source until its parser is updated
+8. **Update-board server, two machines**: the lists are refreshed every 10 minutes and when a story or a scan is opened, with no request before each push. Two machines pushing the same story within minutes can replace each other's chapters; a normal upload already queued when a refresh finds the story on the server is not stopped
+9. **Update-board server, one user per machine**: switching to another API key replaces the stored lists, and with them the locks of the first user's stories
 
