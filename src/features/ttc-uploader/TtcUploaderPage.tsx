@@ -29,7 +29,7 @@ import {
 import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
 import { fetchAllBooks } from './utils/ttcLists';
-import { useBoard } from './board';
+import { useBoard, useOpenStoryRefresh } from './board';
 import { useDrip } from './drip';
 import { BoardAlerts, BoardBookControls, DripBookControls, DripModal } from './components';
 import { FolderSyncNote } from './components/FolderSyncNote';
@@ -102,6 +102,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const uploadQueue = useUploadQueueContext();
   /** Mode picked for the open story; one that the server or a drip plan publishes is always in that mode. */
   const [modeChoice, setModeChoice] = useState<UploadMode>('now');
+  // The lock, not the list of stories: a story may be on the server without being in it.
+  const boardLock = selectedBook ? (boardEngine?.lockReason(selectedBook.id) ?? null) : null;
+  useOpenStoryRefresh(boardEngine, boardLock !== null);
   const [showDrip, setShowDrip] = useState(false);
 
   // ─── Modal state ────────────────────────────────────────
@@ -134,7 +137,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const [openError, setOpenError] = useState<string | null>(null);
   /** The story being looked up (state, to show it) and the lookup that may still answer (ref, to ignore the others). */
   const [opening, setOpening] = useState<number | null>(null);
-  const lookup = useRef({ token: 0, running: false });
+  const lookup = useRef<{ token: number; bookId: number | null }>({ token: 0, bookId: null });
   // Whatever the user opens or leaves meanwhile wins: a late answer of the lookup does nothing.
   const view = [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync, showDrip];
   const [viewSeen, setViewSeen] = useState(view);
@@ -143,31 +146,32 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
     setOpening(null);
   }
   useEffect(() => {
-    lookup.current = { token: lookup.current.token + 1, running: false };
+    lookup.current = { token: lookup.current.token + 1, bookId: null };
   }, [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync, showDrip]);
   /**
    * Open the story of an alert. The loaded list may not have it (another page, another status, a
-   * search), so TTC is asked for all the stories of the account.
+   * search), so TTC is asked for all the stories of the account. Pressed for another story
+   * meanwhile, the last press counts: the answer of the lookup it replaces does nothing.
    */
   const openBoardBook = async (bookId: number) => {
+    if (lookup.current.bookId === bookId) return;
     setOpenError(null);
     const known = books.allBooks.find((b) => b.id === bookId);
     if (known) return handleSelectBook(known);
-    if (lookup.current.running) return;
     const title = boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? `số ${bookId}`;
-    const { token } = lookup.current;
-    lookup.current.running = true;
+    const token = lookup.current.token + 1;
+    lookup.current = { token, bookId };
     setOpening(bookId);
     try {
       const book = (await fetchAllBooks('ongoing,full,paused')).find((b) => b.id === bookId);
       if (token !== lookup.current.token) return;
-      lookup.current.running = false;
+      lookup.current.bookId = null;
       setOpening(null);
       if (book) handleSelectBook(book);
       else setOpenError(`Không tìm thấy truyện “${title}” trên TTC: có thể đã bị xóa hoặc không còn thuộc tài khoản này.`);
     } catch (e) {
       if (token !== lookup.current.token) return;
-      lookup.current.running = false;
+      lookup.current.bookId = null;
       setOpening(null);
       setOpenError(`Không mở được truyện “${title}”: ${e instanceof Error && e.message ? e.message : String(e)}`);
     }
@@ -182,8 +186,6 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   // ─── WORK VIEW: Resync a selected book ──────────────────
   if (selectedBook) {
     const dripPlan = drip.snapshot?.plans.find((p) => p.bookId === selectedBook.id);
-    // The lock, not the list of stories: a story may be on the server without being in it.
-    const boardLock = boardEngine?.lockReason(selectedBook.id) ?? null;
     const bookJob = uploadQueue.getJobForBook(selectedBook.id);
     const uploadBusy = bookJob?.status === 'pending' || bookJob?.status === 'uploading';
     const normalUploadBusy = uploadBusy && !bookJob?.silent;

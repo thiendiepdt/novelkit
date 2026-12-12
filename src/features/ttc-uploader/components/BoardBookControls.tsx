@@ -539,6 +539,12 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
               Mở Cài đặt
             </button>
           )}
+          {/* The button is not offered while the key may still work: the server may answer in a minute. */}
+          {usable && lock !== null && (
+            <p className="basis-full">
+              Server hỏng lâu mà cần đăng cách khác: xóa API key ở Cài đặt → Server nổi bảng, khi đó ở đây có nút “Bỏ liên kết trên máy này”.
+            </p>
+          )}
         </div>
       )}
       {!usable && lock !== null && (

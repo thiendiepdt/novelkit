@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { UploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -44,9 +44,11 @@ vi.mock('./components', async (original) => {
         <p data-testid="alerts-account">{account}</p>
         <button onClick={onRelogin}>đăng nhập lại</button>
         <button onClick={() => onOpenBook(7)}>mở truyện 7</button>
-        <button disabled={opening === 9} onClick={() => onOpenBook(9)}>
-          {opening === 9 ? 'Đang mở...' : 'mở truyện 9'}
-        </button>
+        {[9, 10].map((id) => (
+          <button key={id} disabled={opening === id} onClick={() => onOpenBook(id)}>
+            {opening === id ? 'Đang mở...' : `mở truyện ${id}`}
+          </button>
+        ))}
       </>
     ),
     BookDetailHeader: ({ book, onBack }: { book: TtcStory; onBack: () => void }) => (
@@ -166,6 +168,53 @@ describe('TtcUploaderPage: how the open story is published', () => {
     expect(screen.queryByRole('button', { name: 'Đang mở...' })).toBeNull();
   });
 
+  const TEN = { id: 10, title: 'Truyện Mười' } as TtcStory;
+  const withTen = { stories: [...withNine.stories, { ttcBookId: 10, status: 'error' as const, title: 'Truyện Mười' }] };
+
+  it('looks up the story of another alert instead when it is pressed meanwhile', async () => {
+    open(withTen);
+    const finishNine = slowLookup();
+    const finishTen = slowLookup();
+    click('mở truyện 9');
+    click('mở truyện 10');
+    expect(fetchAllBooks).toHaveBeenCalledTimes(2);
+    // The button that waits is the one pressed last; the other can be pressed again.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'mở truyện 9' }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Đang mở...' }).disabled).toBe(true);
+
+    await finishNine([NINE, TEN]);
+    expect(screen.queryByTestId('open-book')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đang mở...' })).toBeTruthy();
+    await finishTen([NINE, TEN]);
+    expect(screen.getByTestId('open-book').textContent).toBe('Truyện Mười');
+  });
+
+  it('says nothing about a lookup that was replaced, also when it fails last', async () => {
+    open(withTen);
+    let failNine!: (e: unknown) => void;
+    fetchAllBooks.mockReturnValueOnce(new Promise<TtcStory[]>((_, reject) => { failNine = reject; }));
+    const finishTen = slowLookup();
+    click('mở truyện 9');
+    click('mở truyện 10');
+    await finishTen([]);
+    expect(screen.getByRole('alert').textContent).toContain('Truyện Mười');
+    await act(async () => failNine(new Error('HTTP 502')));
+    expect(screen.getByRole('alert').textContent).toContain('Truyện Mười');
+    expect(screen.queryByRole('button', { name: 'Đang mở...' })).toBeNull();
+  });
+
+  it('keeps the error of the last lookup until another one starts', async () => {
+    open(withTen);
+    click('mở truyện 9');
+    await act(() => Promise.resolve());
+    expect(screen.getByRole('alert').textContent).toContain('Truyện Chín');
+    const finish = slowLookup();
+    click('mở truyện 10');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await finish([]);
+    expect(screen.getByRole('alert').textContent).toContain('Truyện Mười');
+  });
+
   it('leaves the story the user opened meanwhile open, and says nothing', async () => {
     open(withNine);
     const finish = slowLookup();
@@ -234,6 +283,62 @@ describe('TtcUploaderPage: how the open story is published', () => {
     click('Quay lại');
     click('Truyện A');
     expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  describe('while a story locked by the server side is open', () => {
+    const MINUTE = 60_000;
+    let hidden = false;
+    beforeEach(() => {
+      hidden = false;
+      vi.useFakeTimers();
+      vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+    const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+
+    it('asks the server every minute: it may be posting right now', () => {
+      const { refresh } = open({ lock: LOCK });
+      pass(5 * MINUTE);
+      expect(refresh).not.toHaveBeenCalled();
+      click('Truyện A');
+      expect(refresh).toHaveBeenCalledTimes(1);
+      pass(MINUTE - 1);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      pass(1);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      pass(2 * MINUTE);
+      expect(refresh).toHaveBeenCalledTimes(4);
+    });
+
+    it('asks nothing while the window is hidden, and goes on when it is back', () => {
+      const { refresh } = open({ lock: LOCK });
+      click('Truyện A');
+      hidden = true;
+      pass(10 * MINUTE);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      hidden = false;
+      pass(MINUTE);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops when the story is closed or unlocked, and starts when it is locked', () => {
+      const { refresh, show } = open({ lock: LOCK });
+      click('Truyện A');
+      click('Quay lại');
+      pass(10 * MINUTE);
+      expect(refresh).toHaveBeenCalledTimes(1);
+
+      click('Truyện A');
+      show({ lock: null });
+      pass(10 * MINUTE);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      show({ lock: LOCK });
+      pass(MINUTE);
+      expect(refresh).toHaveBeenCalledTimes(3);
+    });
   });
 
   it('is in server mode for as long as the server side locks the story, in its list or not', () => {

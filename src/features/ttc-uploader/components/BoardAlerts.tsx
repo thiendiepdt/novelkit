@@ -4,7 +4,7 @@ import { useBoard } from '../board';
 interface BoardAlertsProps {
   /** Username of the active TTC account: only its stories can be opened here. */
   account: string;
-  /** Id of the story being looked up to open it: its button waits. */
+  /** Id of the story being looked up to open it: its button waits, those of the others do not. */
   opening?: number | null;
   /** Open the TTC login, for an account the server cannot use any more. */
   onRelogin: () => void;

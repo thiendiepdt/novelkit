@@ -88,6 +88,14 @@ describe('BoardAlerts', () => {
     expect(box.contains(screen.getByText(STORY.title))).toBe(true);
   });
 
+  it('lets the user open the story of another alert while one is looked up', () => {
+    const other: BoardAlert = { ...STORY, key: 'story:13', bookId: 8 };
+    const stories = [{ ttcBookId: 7, account: 'me' }, { ttcBookId: 8, account: 'me' }];
+    const { onOpenBook } = show([STORY, other], stories, 7);
+    fireEvent.click(screen.getByRole('button', { name: 'Mở truyện' }));
+    expect(onOpenBook.mock.calls).toEqual([[8]]);
+  });
+
   it('shows that the story is being looked up, and does not take a second press', () => {
     const { onOpenBook } = show([STORY], [{ ttcBookId: 7, account: 'me' }], 7);
     const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Đang mở...' });

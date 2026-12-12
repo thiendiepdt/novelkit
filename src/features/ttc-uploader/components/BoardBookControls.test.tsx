@@ -716,6 +716,24 @@ describe('BoardBookControls: when the server cannot be asked', () => {
     expect(enabled()).toContain('Tạm dừng');
   });
 
+  it.each<[string, World]>([
+    ['in the list', { story: story() }],
+    ['not in the list', { lock: MAYBE }],
+  ])('says how to unlink a locked story %s when the server stays away', (_name, world) => {
+    open({ ...world, snapshot: { error: 'Không kết nối được server nổi bảng: hết giờ.' } });
+    expect(says(/xóa API key ở Cài đặt → Server nổi bảng/)).toBe(true);
+    expect(buttons()).not.toContain('Bỏ liên kết trên máy này');
+  });
+
+  it.each<[string, World]>([
+    ['the server answers', { story: story() }],
+    ['nothing is linked', { snapshot: { error: 'Không kết nối được server nổi bảng: hết giờ.' } }],
+    ['the button is there already', { story: story(), snapshot: { keyRefused: true, error: 'Server không nhận API key này' } }],
+  ])('does not say so when %s', (_name, world) => {
+    open(world);
+    expect(says(/xóa API key ở Cài đặt/)).toBe(false);
+  });
+
   it('explains a lock on a story that is not in the list, and can ask the server again', async () => {
     const world = open({ lock: MAYBE });
     expect(says(MAYBE)).toBe(true);
