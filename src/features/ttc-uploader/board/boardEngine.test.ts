@@ -1909,6 +1909,34 @@ describe('BoardEngine: commands', () => {
     expect(engine.storyOf(7)?.status).toBe('paused');
   });
 
+  it('lists the books that have a command waiting or at work, each once', async () => {
+    const { world, engine } = await withStory();
+    const digest = await confirmed(engine);
+    const pushing = deferred<never>();
+    world.push.mockReturnValueOnce(pushing.promise);
+    const seen: number[][] = [];
+    engine.subscribe(() => {
+      const { busyBooks } = engine.getSnapshot();
+      if (String(seen.at(-1)) !== String(busyBooks)) seen.push(busyBooks);
+    });
+    const pushed = expect(engine.push(7, digest)).rejects.toThrow(network().message);
+    const others = [engine.pause(8), engine.resume(8)];
+    // From the call itself: none of them is at work yet.
+    expect(engine.getSnapshot()).toMatchObject({ activity: null, busyBooks: [7, 8] });
+    await settle();
+    expect(engine.getSnapshot()).toMatchObject({ activity: { bookId: 7 }, busyBooks: [7, 8] });
+    const resuming = deferred<StoryView>();
+    world.storyAction.mockResolvedValueOnce(story(8, { status: 'paused' })).mockReturnValueOnce(resuming.promise);
+    pushing.reject(network());
+    await Promise.all([pushed, others[0]]);
+    await settle();
+    // The first command of the book is over, the second is not.
+    expect(engine.getSnapshot()).toMatchObject({ activity: { text: 'Đang chạy lại' }, busyBooks: [8] });
+    resuming.resolve(story(8));
+    await others[1];
+    expect(seen).toEqual([[7], [7, 8], [8], []]);
+  });
+
   it.each(commands)('%s: refuses without a key, and calls nothing', async (_name, run) => {
     const { world, engine } = await withStory();
     const digest = await confirmed(engine);
@@ -1918,7 +1946,7 @@ describe('BoardEngine: commands', () => {
     await expect(run(engine, digest)).rejects.toThrow('Chưa có API key của server nổi bảng');
     expect(world.sent()).toEqual([]);
     expect(world.readFolder).not.toHaveBeenCalled();
-    expect(engine.getSnapshot().activity).toBeNull();
+    expect(engine.getSnapshot()).toMatchObject({ activity: null, busyBooks: [] });
   });
 
   it.each(commands.slice(1))('%s: refuses a story that is not on the server', async (_name, run) => {
@@ -1970,6 +1998,7 @@ describe('BoardEngine: commands', () => {
     await expect(paused).rejects.toThrow('API key vừa đổi');
     await removed;
     expect(world.removeStory).not.toHaveBeenCalled();
+    expect(engine.getSnapshot().busyBooks).toEqual([]);
   });
 
   it.each(commands.slice(0, 2))('%s: sends nothing when the key changes while the folder is read', async (name, run) => {

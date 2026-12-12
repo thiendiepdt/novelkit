@@ -239,7 +239,10 @@ describe('BoardProvider', () => {
     expect(argsOf('ttc_read_folder_files')).toEqual([{ folderPath: 'D:/truyen/7' }]);
     expect(argsOf('ttc_fetch_chapters')).toMatchObject([{ bookId: 7, account: 'u' }]);
 
-    const pushed = board.engine!.push(7, check.kind === 'ready' ? check.digest : '');
+    let pushed: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pushed = board.engine!.push(7, check.kind === 'ready' ? check.digest : '');
+    });
     await settle();
     expect(argsOf('board_push')).toEqual([
       {

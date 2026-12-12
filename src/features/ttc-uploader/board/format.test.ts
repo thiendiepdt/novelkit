@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { boardStatus, describeChanges, nextTurnText, riskTexts, storyPage } from './format';
+import { boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from './format';
 import type { StorySettings, StoryView } from './types';
 
 const SETTINGS: StorySettings = {
@@ -95,6 +95,13 @@ describe('describeChanges', () => {
     expect(describeChanges({ ...SETTINGS, unlockTimer: '8h' }, { enableSplit: false, roundUp: true, unlockTimer: '' })).toBe(
       'Tự động chia bật → tắt · Round Up tắt → bật · Mở khóa 8 giờ → không',
     );
+  });
+});
+
+describe('pushedText', () => {
+  it('tells the new texts from all that the server has', () => {
+    expect(pushedText({ sent: 3, total: 450 })).toBe('Đã đẩy 3 chương có nội dung mới, server đang giữ 450 chương gốc');
+    expect(pushedText({ sent: 0, total: 450 })).toBe('Không có chương nào có nội dung mới, server đang giữ 450 chương gốc');
   });
 });
 

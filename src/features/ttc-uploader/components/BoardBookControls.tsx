@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CloudUpload, ExternalLink, Loader2, Pause, Play, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { CloudUpload, ExternalLink, Loader2, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
 import { useSettingsModal } from '@/features/settings/context/SettingsModalContext';
 import { useSettings } from '@/features/settings/hooks/useSettings';
 import { Tooltip } from '@/shared/components';
+import { notifyUser } from '@/shared/utils/notify';
 import { openExternal } from '@/shared/utils/openExternal';
 import { useBoard } from '../board';
 import { SPLIT_FIELDS, diffSettings, sharedFromApp } from '../board/boardState';
 import { describeBoardError } from '../board/client';
 import type { FolderCheck } from '../board/folderCheck';
-import { boardStatus, describeChanges, nextTurnText, riskTexts, storyPage } from '../board/format';
+import { boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from '../board/format';
 import type { StorySettings } from '../board/types';
 import { useDrip } from '../drip';
 import type { TtcStory } from '../types';
@@ -18,11 +19,17 @@ import { DripProgressBar } from './DripProgressBar';
 type Pace = Pick<StorySettings, 'initialBatch' | 'perTurn'>;
 const DEFAULT_PACE: Pace = { initialBatch: 100, perTurn: 1 };
 
-/** Said while the engine is busy with a command given before: it shows nothing for one that waits. */
-const QUEUED = 'Đang đợi thao tác trước đó xong';
+/** Said of a command that waits for those of other stories: the engine has no step to show for it. */
+const QUEUED = 'Thao tác trước đó đang đợi tới lượt';
+
+/** What sends the folder: the button that was pressed, whatever becomes of the story meanwhile. */
+type Publish = 'launch' | 'push';
 
 /** Asked before an action that destroys something. */
-type Question = { kind: 'publish'; check: Extract<FolderCheck, { kind: 'ready' }> } | { kind: 'save' } | { kind: 'remove' };
+type Question =
+  | { kind: 'publish'; action: Publish; check: Extract<FolderCheck, { kind: 'ready' }> }
+  | { kind: 'save' }
+  | { kind: 'remove' };
 
 const BUTTON =
   'px-3 py-1.5 text-xs rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 whitespace-nowrap';
@@ -40,6 +47,7 @@ function CountInput({
   min,
   max,
   disabled,
+  describedBy,
   onChange,
 }: {
   label: string;
@@ -47,6 +55,8 @@ function CountInput({
   min: number;
   max: number;
   disabled: boolean;
+  /** Id of the text that says why it is disabled. */
+  describedBy?: string;
   onChange: (value: number) => void;
 }) {
   /** What is typed, while it cannot be used. */
@@ -57,6 +67,7 @@ function CountInput({
       min={min}
       max={max}
       aria-label={label}
+      aria-describedby={describedBy}
       disabled={disabled}
       value={draft ?? String(value)}
       onChange={(e) => {
@@ -84,6 +95,7 @@ function Ask({
   confirm,
   blocked,
   disabled,
+  describedBy,
   onConfirm,
   onCancel,
 }: {
@@ -92,12 +104,16 @@ function Ask({
   /** Why it cannot be confirmed any more. */
   blocked?: string | null;
   disabled: boolean;
+  /** Id of the text that says why it is disabled. */
+  describedBy?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2.5 py-1.5 rounded-lg border border-crimson/30 bg-crimson/10">
-      <div className="flex-1 basis-72 min-w-0 text-[11px] text-crimson break-words">{children}</div>
+      <div role="alert" className="flex-1 basis-72 min-w-0 text-[11px] text-crimson break-words">
+        {children}
+      </div>
       <div className="ml-auto flex items-center gap-2">
         <button type="button" onClick={onCancel} className={PLAIN}>
           Thôi
@@ -106,6 +122,7 @@ function Ask({
           <button
             type="button"
             disabled={disabled || !!blocked}
+            aria-describedby={describedBy}
             onClick={onConfirm}
             className={`${BUTTON} font-bold bg-crimson text-white hover:bg-crimson/90`}
           >
@@ -135,6 +152,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   const { snapshot: drip } = useDrip();
   const { settings } = useSettings(book.id);
   const { openSettings } = useSettingsModal();
+  const id = useId();
 
   const story = snapshot?.stories.find((s) => s.ttcBookId === book.id);
   /** The pace as edited here. */
@@ -170,8 +188,11 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   const pace: Pace = { ...DEFAULT_PACE, ...(story && { initialBatch: story.settings.initialBatch, perTurn: story.settings.perTurn }), ...paceEdits };
   const changes = story ? diffSettings(story.settings, { ...sharedFromApp(settings), ...pace }) : {};
   const unsaved = Object.keys(changes).length > 0;
-  /** Saving would cut chapters that are on TTC in another way. */
-  const recuts = !!story && story.originalsOnTtc > 0 && SPLIT_FIELDS.some((field) => field in changes);
+  /**
+   * Saving would cut the chapters in another way, and overwrite those on TTC. Whether there are any
+   * is not looked at: `originalsOnTtc` is from the last refresh, and the server goes on posting.
+   */
+  const recuts = SPLIT_FIELDS.some((field) => field in changes);
   if (question?.kind === 'save' && !recuts) setQuestion(null);
 
   if (!engine || !snapshot) return null;
@@ -180,7 +201,9 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   const { configured, keyRefused } = snapshot;
   /** The server takes commands from this machine. */
   const usable = configured && !keyRefused;
-  const step = snapshot.activity?.bookId === book.id ? snapshot.activity.text : waiting;
+  /** A command for the story did not end yet, also one given before the story was opened again. */
+  const queued = snapshot.busyBooks.includes(book.id);
+  const step = snapshot.activity?.bookId === book.id ? snapshot.activity.text : (waiting ?? (queued ? QUEUED : null));
   const busy = step !== null;
   const status = story && boardStatus(story);
 
@@ -196,6 +219,22 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
           ? 'Chưa rõ tên tài khoản TTC của truyện: đăng nhập lại TTC trước'
           : null;
 
+  // Ids of the texts that say why a button is disabled: its tooltip cannot be reached without a mouse.
+  const stepId = `${id}-step`;
+  const serverId = `${id}-server`;
+  const blockId = `${id}-block`;
+  const why = busy ? stepId : usable ? undefined : serverId;
+  const whyNotPublish = why ?? (publishBlock === null ? undefined : blockId);
+
+  /** Outside of the controls, for a user who left them. */
+  const notify = (text: string, state = '') => void notifyUser(`Nổi bảng qua server${state}`, `“${book.title}”: ${text}`);
+
+  /** Tell the outcome of an action where the user is. */
+  const tell = (text: string, error = false) => {
+    if (here.current) setMessage({ text, error });
+    else notify(text, error ? ': chưa xong' : '');
+  };
+
   /** One action of the user, up to its end. Nothing else can be pressed meanwhile. */
   const run = async (action: () => Promise<unknown>, text = QUEUED) => {
     setQuestion(null);
@@ -204,28 +243,38 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     try {
       await action();
     } catch (e) {
-      setMessage({ text: describeBoardError(e), error: true });
+      tell(describeBoardError(e), true);
     } finally {
       setWaiting(null);
     }
   };
 
   /** @param digest - of the check that the user agreed to */
-  const send = async (digest: string) => {
+  const send = async (action: Publish, digest: string) => {
     setWaiting(QUEUED);
-    // Asked now: the check may have found it there.
-    if (engine.storyOf(book.id)) await engine.push(book.id, digest);
-    // Until it is launched the story is not locked: a user who left may be uploading it by now.
-    else if (here.current) await engine.launch({ bookId: book.id, title: book.title, account, ...pace, digest });
+    // Asked now: the check may have found the story there, or gone.
+    if (engine.storyOf(book.id)) {
+      tell(pushedText(await engine.push(book.id, digest)));
+    } else if (action === 'push') {
+      tell('Truyện không còn trên server nên chưa đẩy gì. Muốn đăng tiếp thì đưa truyện lên server lại.', true);
+    } else if (here.current) {
+      await engine.launch({ bookId: book.id, title: book.title, account, ...pace, digest });
+      tell('Đã đưa truyện lên server');
+    } else {
+      // Until it is launched the story is not locked: the user may be uploading it by now.
+      tell('Chưa đưa lên server vì bạn rời truyện lúc đang kiểm tra folder: mở truyện rồi bấm lại.', true);
+    }
   };
 
-  const publish = () =>
+  const publish = (action: Publish) =>
     run(async () => {
       const check = await engine.check(book.id, account);
-      if (check.kind === 'invalid') setMessage({ text: check.reason, error: true });
-      else if (check.kind === 'same') setMessage({ text: 'Folder không có gì mới so với lần đẩy trước', error: false });
-      else if (riskTexts(check).length > 0) setQuestion({ kind: 'publish', check });
-      else await send(check.digest);
+      if (check.kind === 'invalid') return tell(check.reason, true);
+      if (check.kind === 'same') return tell('Folder không có gì mới so với lần đẩy trước');
+      const risks = riskTexts(check);
+      if (risks.length === 0) await send(action, check.digest);
+      else if (here.current) setQuestion({ kind: 'publish', action, check });
+      else notify(`${risks.join('. ')}. Chưa đẩy gì lên server: mở truyện để xác nhận.`, ': cần xác nhận');
     }, 'Đang kiểm tra folder');
 
   const save = () =>
@@ -250,6 +299,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
           min={min}
           max={max}
           disabled={busy || !usable}
+          describedBy={why}
           onChange={(value) => setPaceEdits((edits) => ({ ...edits, [field]: value }))}
         />
       </Tooltip>
@@ -267,14 +317,41 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
 
   return (
     <div className="flex flex-col gap-1.5 w-full">
-      {!story && lock !== null && <p className="text-[11px] text-text-secondary">{lock}</p>}
+      {!story && lock !== null && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="text-[11px] text-text-secondary">{lock}</p>
+          {/* Not while it is on its way there: then the launch itself tells. */}
+          {usable && !queued && (
+            <button
+              type="button"
+              disabled={busy}
+              aria-describedby={why}
+              onClick={() => void run(() => engine.refresh(), 'Đang hỏi server')}
+              className={PLAIN}
+            >
+              <RefreshCw size={13} /> Hỏi lại server
+            </button>
+          )}
+        </div>
+      )}
 
       {!story && lock === null && usable && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           {paceInputs}
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-3">
+            {publishBlock !== null && (
+              <p id={blockId} className="text-[11px] text-text-secondary">
+                {publishBlock}
+              </p>
+            )}
             <Tooltip content={publishBlock ?? 'Gửi các chương trong folder và cài đặt của truyện lên server, server đăng dần lên TTC'} side="top">
-              <button type="button" disabled={busy || publishBlock !== null} onClick={() => void publish()} className={GOLD}>
+              <button
+                type="button"
+                disabled={busy || publishBlock !== null}
+                aria-describedby={whyNotPublish}
+                onClick={() => void publish('launch')}
+                className={GOLD}
+              >
                 <CloudUpload size={14} /> Đưa lên server
               </button>
             </Tooltip>
@@ -293,20 +370,44 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
             {usable && (
               <div className="ml-auto flex flex-wrap items-center gap-2">
                 <Tooltip content={publishBlock ?? 'Đọc lại folder rồi đẩy chương mới và chương đã sửa lên server'} side="top">
-                  <button type="button" disabled={busy || publishBlock !== null} onClick={() => void publish()} className={GOLD}>
+                  <button
+                    type="button"
+                    disabled={busy || publishBlock !== null}
+                    aria-describedby={whyNotPublish}
+                    onClick={() => void publish('push')}
+                    className={GOLD}
+                  >
                     <CloudUpload size={14} /> Đẩy chương mới
                   </button>
                 </Tooltip>
                 {story.status === 'paused' || story.status === 'error' ? (
-                  <button type="button" disabled={busy} onClick={() => void run(() => engine.resume(book.id))} className={PLAIN}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-describedby={why}
+                    onClick={() => void run(() => engine.resume(book.id))}
+                    className={PLAIN}
+                  >
                     <Play size={13} /> Chạy lại
                   </button>
                 ) : (
-                  <button type="button" disabled={busy} onClick={() => void run(() => engine.pause(book.id))} className={PLAIN}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    aria-describedby={why}
+                    onClick={() => void run(() => engine.pause(book.id))}
+                    className={PLAIN}
+                  >
                     <Pause size={13} /> Tạm dừng
                   </button>
                 )}
-                <button type="button" disabled={busy} onClick={() => setQuestion({ kind: 'remove' })} className={DANGER}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-describedby={why}
+                  onClick={() => setQuestion({ kind: 'remove' })}
+                  className={DANGER}
+                >
                   <Trash2 size={13} /> Gỡ khỏi server
                 </button>
               </div>
@@ -329,14 +430,22 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
 
           {unsaved && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2.5 py-1.5 rounded-lg border border-gold/30 bg-gold/10">
-              <p className="flex-1 basis-72 min-w-0 text-[11px] text-gold break-words">Chưa lưu: {describeChanges(story.settings, changes)}</p>
+              <div className="flex-1 basis-72 min-w-0 text-[11px]">
+                <p className="text-gold break-words">Chưa lưu: {describeChanges(story.settings, changes)}</p>
+                {usable && (
+                  <p id={blockId} className="text-text-secondary">
+                    {publishBlock}
+                  </p>
+                )}
+              </div>
               <div className="ml-auto flex items-center gap-2">
-                <button type="button" disabled={busy} onClick={undo} className={PLAIN}>
+                <button type="button" disabled={busy} aria-describedby={busy ? stepId : undefined} onClick={undo} className={PLAIN}>
                   Hoàn tác
                 </button>
                 <button
                   type="button"
                   disabled={busy || !usable}
+                  aria-describedby={why}
                   onClick={() => (recuts ? setQuestion({ kind: 'save' }) : void save())}
                   className={GOLD}
                 >
@@ -353,7 +462,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
           confirm="Vẫn tiếp tục"
           blocked={publishBlock}
           disabled={busy || !usable}
-          onConfirm={() => void run(() => send(question.check.digest))}
+          describedBy={whyNotPublish}
+          onConfirm={() => void run(() => send(question.action, question.check.digest))}
           onCancel={() => setQuestion(null)}
         >
           {riskTexts(question.check).map((text) => (
@@ -369,7 +479,13 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
         </Ask>
       )}
       {question?.kind === 'save' && (
-        <Ask confirm="Vẫn lưu" disabled={busy || !usable} onConfirm={() => void save()} onCancel={() => setQuestion(null)}>
+        <Ask
+          confirm="Vẫn lưu"
+          disabled={busy || !usable}
+          describedBy={why}
+          onConfirm={() => void save()}
+          onCancel={() => setQuestion(null)}
+        >
           Đổi cách chia sẽ chia lại toàn bộ và ghi đè trên TTC các chương đã đăng có thay đổi.
         </Ask>
       )}
@@ -377,6 +493,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
         <Ask
           confirm="Vẫn gỡ"
           disabled={busy || !usable}
+          describedBy={why}
           onConfirm={() => void run(() => engine.remove(book.id))}
           onCancel={() => setQuestion(null)}
         >
@@ -385,17 +502,29 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
       )}
 
       {step !== null && (
-        <p className="text-[11px] text-gold flex items-center gap-1.5">
+        <p id={stepId} className="text-[11px] text-gold flex items-center gap-1.5">
           <Loader2 size={12} className="motion-safe:animate-spin" /> {step}
         </p>
       )}
-      {message && <p className={`text-[11px] break-words ${message.error ? 'text-crimson' : 'text-text-secondary'}`}>{message.text}</p>}
-      {story?.lastError && <p className="text-[11px] text-crimson break-words">{story.lastError}</p>}
+      {message && (
+        <p role={message.error ? 'alert' : 'status'} className={`text-[11px] break-words ${message.error ? 'text-crimson' : 'text-jade'}`}>
+          {message.text}
+        </p>
+      )}
+      {story?.lastError && (
+        <p role="alert" className="text-[11px] text-crimson break-words">
+          {story.lastError}
+        </p>
+      )}
 
       {(!configured || snapshot.error) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-text-secondary">
+        <div id={serverId} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] text-text-secondary">
           <p>{configured ? 'Không hỏi được server, đang hiện trạng thái lần trước' : 'Chưa có API key của server'}</p>
-          {configured && <p className="text-crimson break-words">{snapshot.error}</p>}
+          {configured && (
+            <p role="alert" className="text-crimson break-words">
+              {snapshot.error}
+            </p>
+          )}
           {!usable && (
             <button type="button" onClick={() => openSettings(undefined, undefined, 'boardServer')} className={PLAIN}>
               Mở Cài đặt
@@ -405,7 +534,13 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
       )}
       {!usable && lock !== null && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <button type="button" disabled={busy} onClick={() => engine.forget(book.id)} className={DANGER}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-describedby={busy ? stepId : undefined}
+            onClick={() => engine.forget(book.id)}
+            className={DANGER}
+          >
             Bỏ liên kết trên máy này
           </button>
           <p className="flex-1 basis-72 min-w-0 text-[11px] text-crimson">

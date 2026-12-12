@@ -25,6 +25,7 @@ export const RETRY_MS = 5 * 60_000;
 export const MAX_FAILURES = 3;
 
 const MINUTE_MS = 60_000;
+const ON_SERVER = 'Truyện đang được đăng qua server nổi bảng';
 
 export type DripStatus = 'running' | 'paused' | 'error';
 
@@ -338,12 +339,7 @@ export class DripEngine {
     if (this.plan(bookId)?.status !== 'running') return false;
     const now = this.deps.now();
 
-    if ('fatal' in evaluation) {
-      this.update(bookId, { status: 'error', priority: undefined, lastError: evaluation.fatal });
-      this.emit();
-      this.deps.notify('Nổi bảng đã dừng', `“${plan.bookTitle}”: ${evaluation.fatal}`);
-      return false;
-    }
+    if ('fatal' in evaluation) return this.halt(plan, evaluation.fatal);
     if ('transient' in evaluation) {
       this.fail(bookId, evaluation.transient);
       return false;
@@ -380,6 +376,8 @@ export class DripEngine {
       price: chapterPrice,
       unlock_timer: unlockTimer || undefined,
     };
+    // Asked again: the server may have got the story while the folder and TTC were read.
+    if (this.deps.onServer(bookId)) return this.halt(plan, ON_SERVER);
     const jobId = this.deps.enqueue(options, `${plan.bookTitle} · ${label}`);
     this.currentJob = { bookId, jobId };
     this.setActivity({ bookId, text: `Đang đăng ${label} · “${plan.bookTitle}”` });
@@ -419,7 +417,7 @@ export class DripEngine {
   }
 
   private async evaluate(plan: DripPlan): Promise<Evaluation> {
-    if (this.deps.onServer(plan.bookId)) return { fatal: 'Truyện đang được đăng qua server nổi bảng' };
+    if (this.deps.onServer(plan.bookId)) return { fatal: ON_SERVER };
 
     const folderPath = this.deps.folderOf(plan.bookId);
     if (!folderPath) return { fatal: 'Chưa chọn folder cho truyện này' };
@@ -449,6 +447,14 @@ export class DripEngine {
     }
 
     return { step: decideDripStep(local, remote, plan.initialBatch), settings, localLast: local[local.length - 1].index };
+  }
+
+  /** Stop a plan until the user acts; its turn ends without an upload. */
+  private halt({ bookId, bookTitle }: DripPlan, reason: string): false {
+    this.update(bookId, { status: 'error', priority: undefined, lastError: reason });
+    this.emit();
+    this.deps.notify('Nổi bảng đã dừng', `“${bookTitle}”: ${reason}`);
+    return false;
   }
 
   private fail(bookId: number, message: string) {

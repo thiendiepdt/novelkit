@@ -42,6 +42,12 @@ export function describeChanges(base: StorySettings, changes: Partial<StorySetti
     .join(' · ');
 }
 
+/** Outcome of a push. `sent` counts the texts the server lacked, `total` all the chapters it has now. */
+export function pushedText({ sent, total }: { sent: number; total: number }): string {
+  const news = sent > 0 ? `Đã đẩy ${sent} chương có nội dung mới` : 'Không có chương nào có nội dung mới';
+  return `${news}, server đang giữ ${total} chương gốc`;
+}
+
 /** What pushing a checked folder would destroy, for the user to agree to; empty when nothing. */
 export function riskTexts({ overwrite, shrink }: Pick<Extract<FolderCheck, { kind: 'ready' }>, 'overwrite' | 'shrink'>): string[] {
   const texts: string[] = [];

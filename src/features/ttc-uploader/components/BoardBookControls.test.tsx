@@ -16,6 +16,9 @@ import { BoardBookControls } from './BoardBookControls';
 const openExternal = vi.fn<(url: string) => Promise<void>>(async () => {});
 vi.mock('@/shared/utils/openExternal', () => ({ openExternal: (url: string) => openExternal(url) }));
 
+const notifyUser = vi.fn<(title: string, body: string) => Promise<void>>(async () => {});
+vi.mock('@/shared/utils/notify', () => ({ notifyUser: (title: string, body: string) => notifyUser(title, body) }));
+
 const BOOK = { id: 7, title: 'Truyện A' } as TtcStory;
 
 /** The same as the default settings of the app: nothing is unsaved. */
@@ -112,6 +115,7 @@ function open({ story: listed, lock = null, snapshot: patch, plans = [], account
       keyRefused: false,
       refreshedAt: 1,
       activity: null,
+      busyBooks: [],
       alerts: [],
       ...patch,
     } as BoardSnapshot,
@@ -195,12 +199,19 @@ const tooltip = async (name: string) => {
   return (await screen.findByRole('tooltip')).textContent;
 };
 
+/** Why a button cannot be pressed, as a screen reader finds it. */
+const reason = (name: string) => document.getElementById(button(name).getAttribute('aria-describedby') ?? '')?.textContent?.trim();
+const status = () => screen.queryByRole('status')?.textContent ?? null;
+const alerts = () => screen.queryAllByRole('alert').map((a) => a.textContent);
+
+const QUEUED = 'Thao tác trước đó đang đợi tới lượt';
 const RESPLIT = 'Đổi cách chia sẽ chia lại toàn bộ và ghi đè trên TTC các chương đã đăng có thay đổi.';
 const STALE = 'Không hỏi được server, đang hiện trạng thái lần trước';
 
 beforeEach(() => {
   localStorage.clear();
   openExternal.mockClear();
+  notifyUser.mockClear();
 });
 
 describe('BoardBookControls: a story that is not on the server', () => {
@@ -279,10 +290,11 @@ describe('BoardBookControls: a story that is not on the server', () => {
     ['an upload waits or runs', { uploadBusy: true }, /đang có tiến trình upload/],
     ['it has a drip plan', { plans: [{ bookId: 7 }] }, /đang nổi bảng từ máy này/],
     ['the account has no username yet', { account: '' }, /đăng nhập lại TTC/],
-  ])('cannot be launched while %s', async (_name, world, reason) => {
+  ])('cannot be launched while %s', async (_name, world, why) => {
     open(world);
     expect(button('Đưa lên server').disabled).toBe(true);
-    expect(await tooltip('Đưa lên server')).toMatch(reason);
+    expect(await tooltip('Đưa lên server')).toMatch(why);
+    expect(reason('Đưa lên server')).toMatch(why);
   });
 
   it('is not held back by the drip plan of another story', () => {
@@ -298,6 +310,7 @@ describe('BoardBookControls: a story that is not on the server', () => {
     world.launch.mockReturnValueOnce(launching.promise);
     await press('Đưa lên server');
     expect(says('Đang kiểm tra folder')).toBe(true);
+    expect(reason('Đưa lên server')).toBe('Đang kiểm tra folder');
     expect(enabled()).toEqual([]);
     expect([field('Đợt đầu').disabled, field('Mỗi lượt').disabled]).toEqual([true, true]);
     checking.resolve(ready());
@@ -305,10 +318,12 @@ describe('BoardBookControls: a story that is not on the server', () => {
     expect(world.launch).toHaveBeenCalledTimes(1);
     expect(enabled()).toEqual([]);
     // Other commands of the engine go first: it says nothing by itself then.
-    expect(says('Đang đợi thao tác trước đó xong')).toBe(true);
+    expect(says(QUEUED)).toBe(true);
     launching.resolve();
     await settle();
     expect(enabled()).toEqual(['Đưa lên server']);
+    expect(status()).toBe('Đã đưa truyện lên server');
+    expect(notifyUser).not.toHaveBeenCalled();
   });
 
   it('is not launched behind the back of a user who left during the check', async () => {
@@ -321,6 +336,9 @@ describe('BoardBookControls: a story that is not on the server', () => {
     checking.resolve(ready());
     await settle();
     expect(world.launch).not.toHaveBeenCalled();
+    expect(notifyUser.mock.calls).toEqual([
+      ['Nổi bảng qua server: chưa xong', '“Truyện A”: Chưa đưa lên server vì bạn rời truyện lúc đang kiểm tra folder: mở truyện rồi bấm lại.'],
+    ]);
   });
 
   it('pushes when the story turns out to be on the server', async () => {
@@ -340,7 +358,7 @@ describe('BoardBookControls: a story that is not on the server', () => {
     world.launch.mockReturnValueOnce(launching.promise);
     type('Đợt đầu', '50');
     await press('Đưa lên server');
-    world.show({ activity: { bookId: 7, text: 'Đang gửi cookie TTC' } }, 'đang đưa lên');
+    world.show({ activity: { bookId: 7, text: 'Đang gửi cookie TTC' }, busyBooks: [7] }, 'đang đưa lên');
     expect(says('đang đưa lên')).toBe(true);
     expect(says('Đang gửi cookie TTC')).toBe(true);
     expect(buttons()).toEqual([]);
@@ -348,10 +366,10 @@ describe('BoardBookControls: a story that is not on the server', () => {
     // It was there already, with its own pace, and the push fails.
     world.show({ stories: [story()], activity: { bookId: 7, text: 'Đang đẩy chương' } }, 'đang đưa lên');
     expect(enabled()).toEqual(['Mở trên web']);
-    world.show({ activity: null });
+    world.show({ activity: null, busyBooks: [] });
     launching.reject(new BoardApiError(0, 'network', 'Không kết nối được server nổi bảng'));
     await settle();
-    expect(says('Không kết nối được server nổi bảng')).toBe(true);
+    expect(alerts()).toEqual(['Không kết nối được server nổi bảng']);
     expect(field('Đợt đầu').value).toBe('100');
     expect(unsaved()).toBeNull();
     expect(enabled()).toContain('Đẩy chương mới');
@@ -461,10 +479,12 @@ describe('BoardBookControls: a story on the server', () => {
     await press('Đẩy chương mới');
     expect(world.check.mock.calls).toEqual([[7, 'me']]);
     expect(world.push.mock.calls).toEqual([[7, 'đồng ý']]);
+    expect(status()).toBe('Đã đẩy 1 chương có nội dung mới, server đang giữ 6 chương gốc');
 
     world.check.mockResolvedValueOnce(ready({ digest: 'khác', shrink: { from: 10, to: 6 } }));
     await press('Đẩy chương mới');
-    expect(says('Folder chỉ có 6 chương, server đang giữ 10')).toBe(true);
+    expect(alerts()).toEqual(['Folder chỉ có 6 chương, server đang giữ 10']);
+    expect(status()).toBeNull();
     expect(world.push).toHaveBeenCalledTimes(1);
     await press('Vẫn tiếp tục');
     expect(world.push.mock.calls[1]).toEqual([7, 'khác']);
@@ -475,8 +495,19 @@ describe('BoardBookControls: a story on the server', () => {
     const world = open({ story: story() });
     world.check.mockResolvedValueOnce({ kind: 'same', originals: 6 });
     await press('Đẩy chương mới');
-    expect(says('Folder không có gì mới so với lần đẩy trước')).toBe(true);
+    expect(status()).toBe('Folder không có gì mới so với lần đẩy trước');
     expect(world.push).not.toHaveBeenCalled();
+  });
+
+  it('does not launch a story that went from the server during the check of a push', async () => {
+    const world = open({ story: story() });
+    world.check.mockImplementationOnce(async () => {
+      world.emit({ stories: [] });
+      return ready();
+    });
+    await press('Đẩy chương mới');
+    expect(world.called()).toEqual(['check']);
+    expect(alerts()).toEqual(['Truyện không còn trên server nên chưa đẩy gì. Muốn đăng tiếp thì đưa truyện lên server lại.']);
   });
 
   it('goes on with a push when the user leaves: nothing else can post this story', async () => {
@@ -488,6 +519,9 @@ describe('BoardBookControls: a story on the server', () => {
     checking.resolve(ready());
     await settle();
     expect(world.push.mock.calls).toEqual([[7, 'đồng ý']]);
+    expect(notifyUser.mock.calls).toEqual([
+      ['Nổi bảng qua server', '“Truyện A”: Đã đẩy 1 chương có nội dung mới, server đang giữ 6 chương gốc'],
+    ]);
   });
 
   it('disables its buttons while a command for it runs, whoever gave it', () => {
@@ -499,6 +533,19 @@ describe('BoardBookControls: a story on the server', () => {
     world.show({ activity: { bookId: 7, text: 'Đang đẩy chương 200/450' } });
     expect(says('Đang đẩy chương 200/450')).toBe(true);
     expect(enabled()).toEqual(['Mở trên web']);
+    expect(reason('Tạm dừng')).toBe('Đang đẩy chương 200/450');
+  });
+
+  it('disables them also while a command given before the story was opened again waits', () => {
+    const world = open({ story: story(), snapshot: { activity: { bookId: 8, text: 'Đang đẩy chương 1/9' }, busyBooks: [8, 7] } });
+    expect(says(QUEUED)).toBe(true);
+    expect(enabled()).toEqual(['Mở trên web']);
+    expect([field('Đợt đầu').disabled, field('Mỗi lượt').disabled]).toEqual([true, true]);
+    // The step takes the place of that line once it is at work.
+    world.show({ activity: { bookId: 7, text: 'Đang đọc folder' }, busyBooks: [7] });
+    expect([says(QUEUED), says('Đang đọc folder')]).toEqual([false, true]);
+    world.show({ activity: null, busyBooks: [8] });
+    expect(enabled()).toEqual(['Đẩy chương mới', 'Tạm dừng', 'Gỡ khỏi server', 'Mở trên web']);
   });
 
   it('is removed only after a second press, which says that TTC keeps its chapters', async () => {
@@ -545,6 +592,7 @@ describe('BoardBookControls: settings that are not saved', () => {
     edit({}, { chapterPrice: 90 });
     expect(button('Đẩy chương mới').disabled).toBe(true);
     expect(await tooltip('Đẩy chương mới')).toBe('Lưu hoặc hoàn tác cài đặt trước');
+    expect(reason('Đẩy chương mới')).toBe('Lưu hoặc hoàn tác cài đặt trước');
     expect(world.called()).toEqual([]);
   });
 
@@ -554,6 +602,7 @@ describe('BoardBookControls: settings that are not saved', () => {
     await press('Đẩy chương mới');
     edit({ maxWords: 1500 });
     expect(button('Vẫn tiếp tục').disabled).toBe(true);
+    expect(reason('Vẫn tiếp tục')).toBe('Lưu hoặc hoàn tác cài đặt trước');
   });
 
   it('saves a price at once, with the pace', async () => {
@@ -572,8 +621,9 @@ describe('BoardBookControls: settings that are not saved', () => {
     expect(field('Mỗi lượt').value).toBe('4');
   });
 
-  it('asks before another split of chapters that are on TTC', async () => {
-    const world = open({ story: story() });
+  // The count is as old as the last refresh: the server may have posted since.
+  it.each([120, 0])('asks before another split, also when %i chapters are known to be on TTC', async (originalsOnTtc) => {
+    const world = open({ story: story({ originalsOnTtc }) });
     edit({ maxWords: 1500 });
     await press('Lưu lên server');
     expect(says(RESPLIT)).toBe(true);
@@ -596,11 +646,19 @@ describe('BoardBookControls: settings that are not saved', () => {
     expect(world.saveSettings).not.toHaveBeenCalled();
   });
 
-  it('does not ask when nothing is on TTC yet', async () => {
+  it.each<[keyof StorySettings, PerBookSettings['splitter'], PerBookSettings['ttcUploader']]>([
+    ['enableSplit', {}, { enableSplit: false }],
+    ['maxWords', { maxWords: 1500 }, {}],
+    ['minWords', { minWords: 900 }, {}],
+    ['roundUp', { roundUp: true }, {}],
+    ['splitFromChapter', {}, { splitFromChapter: 2 }],
+    ['skipChapters', {}, { skipChapters: 1 }],
+  ])('asks for %s, next to a price as well', async (_field, splitter, ttcUploader) => {
     const world = open({ story: story({ originalsOnTtc: 0 }) });
-    edit({ maxWords: 1500 });
+    edit(splitter, { ...ttcUploader, chapterPrice: 90 });
     await press('Lưu lên server');
-    expect(world.saveSettings).toHaveBeenCalledTimes(1);
+    expect(alerts()).toEqual([RESPLIT]);
+    expect(world.saveSettings).not.toHaveBeenCalled();
   });
 
   it('keeps the edits when they cannot be saved', async () => {
@@ -608,7 +666,7 @@ describe('BoardBookControls: settings that are not saved', () => {
     world.saveSettings.mockRejectedValueOnce(new BoardApiError(401, 'unauthorized', 'Unauthorized'));
     type('Mỗi lượt', '2');
     await press('Lưu lên server');
-    expect(says(/^Server không nhận API key này/)).toBe(true);
+    expect(alerts()).toEqual([expect.stringMatching(/^Server không nhận API key này/)]);
     expect(unsaved()).toBe('Chưa lưu: Mỗi lượt 1 → 2');
   });
 
@@ -636,12 +694,27 @@ describe('BoardBookControls: when the server cannot be asked', () => {
     expect(enabled()).toContain('Tạm dừng');
   });
 
-  it('explains a lock on a story that is not in the list', () => {
+  it('explains a lock on a story that is not in the list, and can ask the server again', async () => {
     const world = open({ lock: MAYBE });
     expect(says(MAYBE)).toBe(true);
+    expect(buttons()).toEqual(['Hỏi lại server']);
+    const asking = deferred<void>();
+    world.refresh.mockReturnValueOnce(asking.promise);
+    await press('Hỏi lại server');
+    expect(says('Đang hỏi server')).toBe(true);
+    expect(enabled()).toEqual([]);
+    // It is there after all.
+    world.show({ stories: [story()] });
+    asking.resolve();
+    await settle();
+    expect(world.called()).toEqual(['refresh']);
+    expect(enabled()).toContain('Đẩy chương mới');
+  });
+
+  it('does not offer to ask while the story is on its way there', () => {
+    open({ lock: 'đang đưa lên', snapshot: { busyBooks: [7] } });
+    expect([says('đang đưa lên'), says(QUEUED)]).toEqual([true, true]);
     expect(buttons()).toEqual([]);
-    world.show({ activity: { bookId: 7, text: 'Đang đưa truyện lên server' } }, MAYBE);
-    expect(says('Đang đưa truyện lên server')).toBe(true);
   });
 
   const noKey: [string, Partial<BoardSnapshot>, string][] = [
@@ -671,7 +744,81 @@ describe('BoardBookControls: when the server cannot be asked', () => {
     edit({ maxWords: 1500 });
     expect(unsaved()).toBe('Chưa lưu: Max 1700 → 1500');
     expect(button('Lưu lên server').disabled).toBe(true);
+    expect(reason('Lưu lên server')).toContain('Chưa có API key của server');
     expect(button('Hoàn tác').disabled).toBe(false);
     expect(field('Mỗi lượt').disabled).toBe(true);
+  });
+});
+
+describe('BoardBookControls: an action that ends after the user left', () => {
+  const failure = () => new BoardApiError(0, 'network', 'Không kết nối được server nổi bảng');
+
+  /** Press, leave before the engine answers, then let it answer. */
+  async function leaveDuring(world: ReturnType<typeof open>, name: string, finish: () => void) {
+    await press(name);
+    world.unmount();
+    finish();
+    await settle();
+    return notifyUser.mock.calls;
+  }
+
+  it('tells that a push failed', async () => {
+    const world = open({ story: story() });
+    const pushing = deferred<{ sent: number; total: number }>();
+    world.push.mockReturnValueOnce(pushing.promise);
+    expect(await leaveDuring(world, 'Đẩy chương mới', () => pushing.reject(failure()))).toEqual([
+      ['Nổi bảng qua server: chưa xong', '“Truyện A”: Không kết nối được server nổi bảng'],
+    ]);
+  });
+
+  it.each<[string, boolean, string, string]>([
+    ['worked', true, 'Nổi bảng qua server', 'Đã đưa truyện lên server'],
+    ['failed', false, 'Nổi bảng qua server: chưa xong', 'Không kết nối được server nổi bảng'],
+  ])('tells that a launch %s', async (_name, works, title, text) => {
+    const world = open();
+    const launching = deferred<void>();
+    world.launch.mockReturnValueOnce(launching.promise);
+    const told = await leaveDuring(world, 'Đưa lên server', () => (works ? launching.resolve() : launching.reject(failure())));
+    expect(told).toEqual([[title, `“Truyện A”: ${text}`]]);
+  });
+
+  it.each<[string, World]>([
+    ['Đẩy chương mới', { story: story() }],
+    ['Đưa lên server', {}],
+  ])('tells that "%s" needs an answer, and sends nothing', async (name, first) => {
+    const world = open(first);
+    const checking = deferred<FolderCheck>();
+    world.check.mockReturnValueOnce(checking.promise);
+    const risky = ready({ overwrite: OVERWRITE, shrink: { from: 10, to: 6 } });
+    expect(await leaveDuring(world, name, () => checking.resolve(risky))).toEqual([
+      [
+        'Nổi bảng qua server: cần xác nhận',
+        '“Truyện A”: Chương 2–5 trên TTC khác với folder và sẽ bị ghi đè. Folder chỉ có 6 chương, server đang giữ 10. Chưa đẩy gì lên server: mở truyện để xác nhận.',
+      ],
+    ]);
+    expect(world.called()).toEqual(['check']);
+  });
+
+  it('tells that the folder cannot be used', async () => {
+    const world = open({ story: story() });
+    const checking = deferred<FolderCheck>();
+    world.check.mockReturnValueOnce(checking.promise);
+    const finish = () => checking.resolve({ kind: 'invalid', reason: 'Folder không có file .txt' });
+    expect(await leaveDuring(world, 'Đẩy chương mới', finish)).toEqual([
+      ['Nổi bảng qua server: chưa xong', '“Truyện A”: Folder không có file .txt'],
+    ]);
+  });
+
+  it('tells that a pause failed, and nothing when it worked', async () => {
+    const world = open({ story: story() });
+    const pausing = deferred<void>();
+    world.pause.mockReturnValueOnce(pausing.promise);
+    expect(await leaveDuring(world, 'Tạm dừng', () => pausing.reject(failure()))).toHaveLength(1);
+
+    notifyUser.mockClear();
+    const again = open({ story: story() });
+    const second = deferred<void>();
+    again.pause.mockReturnValueOnce(second.promise);
+    expect(await leaveDuring(again, 'Tạm dừng', () => second.resolve())).toEqual([]);
   });
 });

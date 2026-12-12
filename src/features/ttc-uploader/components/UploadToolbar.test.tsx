@@ -116,6 +116,14 @@ describe('UploadToolbar', () => {
     const disabled = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
     expect(['Đăng ngay', 'Nổi trên bảng cập nhật', 'Nổi bảng qua server'].map(disabled)).toEqual([true, true, false]);
     expect(screen.getByRole('button', { name: 'Nổi bảng qua server' }).getAttribute('aria-pressed')).toBe('true');
+    // The reason is tied to the buttons it disables, and to no other.
+    const reason = (name: string) =>
+      document.getElementById(screen.getByRole('button', { name }).getAttribute('aria-describedby') ?? '')?.textContent;
+    expect(['Đăng ngay', 'Nổi trên bảng cập nhật', 'Nổi bảng qua server'].map(reason)).toEqual([
+      'đang ở trên server',
+      'đang ở trên server',
+      undefined,
+    ]);
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Đăng ngay' }).parentElement!);
     expect((await screen.findByRole('tooltip')).textContent).toBe('đang ở trên server');
   });

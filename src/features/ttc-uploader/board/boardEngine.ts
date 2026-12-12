@@ -48,6 +48,8 @@ export interface BoardSnapshot {
   refreshedAt: number | null;
   /** The step of the command at work. */
   activity: { bookId: number; text: string } | null;
+  /** Books with a command that waits or is at work, from the call to its end. */
+  busyBooks: number[];
   alerts: BoardAlert[];
 }
 
@@ -104,6 +106,8 @@ export class BoardEngine {
   /** Settles with the last command asked for; never rejects. */
   private commands: Promise<unknown> = Promise.resolve();
   private activity: BoardSnapshot['activity'] = null;
+  /** Book id of each command that did not end yet. */
+  private unfinished: number[] = [];
   /** Book ids of the launches that did not end yet, those still waiting included. */
   private launching: number[] = [];
   /** The story whose folder is on its way. */
@@ -318,12 +322,15 @@ export class BoardEngine {
   private command<T>(bookId: number, text: string, work: (key: string) => Promise<T>): Promise<T> {
     const key = this.deps.apiKey();
     if (!key) return Promise.reject(new BoardApiError(0, 'no_key', NO_KEY));
+    this.unfinished.push(bookId);
+    this.emit();
     const done = this.commands.then(async () => {
-      this.assertKey(key);
-      this.setActivity({ bookId, text });
       try {
+        this.assertKey(key);
+        this.setActivity({ bookId, text });
         return await work(key);
       } finally {
+        this.unfinished.splice(this.unfinished.indexOf(bookId), 1);
         this.setActivity(null);
       }
     });
@@ -626,6 +633,7 @@ export class BoardEngine {
       keyRefused: this.keyRefused,
       refreshedAt: this.refreshedAt,
       activity: this.activity,
+      busyBooks: [...new Set(this.unfinished)],
       alerts: this.alerts,
     };
   }

@@ -312,6 +312,21 @@ describe('DripEngine', () => {
     expect(posted(world).at(-1)).toEqual([1, 1, 5]);
   });
 
+  it('posts nothing when the server gets the story while the folder and TTC are read', async () => {
+    world.folders[1] = range(1, 10);
+    vi.spyOn(world.deps, 'fetchRemote').mockImplementation(async () => {
+      world.onServer.add(1);
+      return [];
+    });
+    const enqueue = vi.spyOn(world.deps, 'enqueue');
+    engine.startPlan({ bookId: 1, bookTitle: 'A', account: 'me', initialBatch: 5 });
+    await engine.tick();
+    const lastError = 'Truyện đang được đăng qua server nổi bảng';
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(engine.plan(1)).toMatchObject({ status: 'error', lastError });
+    expect(world.deps.notify).toHaveBeenCalledWith('Nổi bảng đã dừng', `“A”: ${lastError}`);
+  });
+
   it('saves the plans and the interval', () => {
     engine.setIntervalMinutes(0.2);
     engine.startPlan({ bookId: 1, bookTitle: 'A', account: 'me', initialBatch: 150 });

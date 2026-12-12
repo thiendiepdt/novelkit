@@ -3,7 +3,7 @@ import { SYNC_MODE_LABELS } from '../types';
 import type { LocalSortMode, UnlockTimer } from '@/features/settings/types';
 import Select from '@/shared/components/Select';
 import { Tooltip } from '@/shared/components';
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useId, type ReactNode } from 'react';
 import { Folder, RefreshCw, Upload, Coins, Unlock, Check, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { usePersistentState } from '@/shared/hooks/usePersistentState';
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery';
@@ -219,6 +219,7 @@ export function UploadToolbar({
   /** The mode has its own controls, and decides by itself which chapters go up. */
   const managed = uploadMode !== 'now';
   const server = uploadMode === 'server';
+  const lockId = useId();
 
   // Collapsed: the settings (sort, skip, split, delay, VIP) hide behind a one-line summary and
   // both rows share one line. Offered only in a window up to TOOLBAR_COLLAPSE_MAX_HEIGHT tall
@@ -428,6 +429,7 @@ export function UploadToolbar({
                     <button
                       type="button"
                       aria-pressed={uploadMode === opt.value}
+                      aria-describedby={locked ? lockId : undefined}
                       disabled={locked}
                       onClick={() => onUploadModeChange(opt.value)}
                       className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
@@ -441,6 +443,12 @@ export function UploadToolbar({
                   </Tooltip>
                 );
               })}
+              {/* The tooltip of a disabled button cannot be reached without a mouse */}
+              {uploadModeLock !== null && (
+                <span id={lockId} className="sr-only">
+                  {uploadModeLock}
+                </span>
+              )}
             </div>
           </div>
 
