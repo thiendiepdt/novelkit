@@ -379,7 +379,7 @@ SyncScanModal → useSyncScan
     refresh at the start of the scan failed               → invalid, with its error text
     otherwise engine.check(book, account) (folder vs server vs TTC):
       same                                               → 'synced'
-      only new chapters / folder changed                 → 'server-new'
+      only new chapters / folder changed / story in error → 'server-new'
       overwrite or shrink (what the push would destroy)  → 'server-changed'   NOT preselected (only 'new' and 'server-new' are)
   a story locked without being listed (being launched, or the server may have it) → invalid with the lock text
   Upload → addJob(chapters, price rules of the book, pinned to the active account) per story;
@@ -460,6 +460,7 @@ src/features/ttc-uploader/board/        BoardProvider (App, desktop) sits outsid
 ├── folderCheck.ts    checkFolder, readFolder, agreementOf (the digest)
 ├── client.ts         boardClient: invoke wrapper, BoardApiError, isRefusal, describeBoardError
 ├── format.ts         badge, next turn, texts of a push and of its risks
+├── useOpenStoryRefresh.ts   asks the server every minute while a locked story is open
 └── types.ts          copy of the server's shared/types.ts
 BoardProvider.tsx     wires the engine to the settings, the accounts-changed and push-progress events
 components/BoardBookControls.tsx   toolbar of an open story in mode "Nổi bảng qua server"
@@ -497,18 +498,18 @@ board_push (Rust)
 ```
 
 - `sent` counts the texts the server lacked (equal contents are sent once), `total` all original chapters. The progress event's `total` is the texts to send, not the chapters.
-- `pushed[bookId]` is the digest of the folder last pushed from this machine; it is cleared when a push starts and set when the answer comes, so a push with no answer is never taken for done. `check` says `same` only when it equals the folder's digest and the server's `originalsTotal` equals the count.
+- `pushed[bookId]` is the digest of the folder last pushed from this machine; it is cleared when a push starts and set when the answer comes, so a push with no answer is never taken for done. `check` says `same` only when it equals the folder's digest, the server's `originalsTotal` equals the count, and the story is not in `error`: the server may have lost a stored text, and then it needs that very folder again (the push sends only what it lacks).
 - **`digest`** (`agreementOf`) = the folder (`sourceMode` + every original's ordinal, title and content, hashed by `cyrb53`: it only tells "changed", the hash the server gets is sha256 from Rust) + the six split settings the check compared with + the server's `originalsTotal` (null: not listed). It stands for everything the user agreed to. `launch` and `push` rebuild it and refuse with `check_again` when it differs, so the engine enforces the agreement, not the UI.
 - The engine and the scan allow a push of a story with unsaved local settings: it sends chapters only, the server cuts with its own saved settings, and `check` compared with exactly those. The story page still blocks its "Đẩy chương mới" button while there are unsaved edits (`BoardBookControls`), so the user saves or undoes them first.
 - Every command (`check` excluded) is given the key it starts with; it stops with `key_changed` when the key changes before a request or before its answer is used. Switching to another user's key replaces the stored lists (one machine belongs to one uploader).
 
 ### Lists, refresh, alerts
 
-`board_overview` fetches `/api/stories` and `/api/accounts` together. The engine asks every `REFRESH_MS` (10 min), at start, when a story is opened (`handleSelectBook`), when a scan starts, and when the key changes (typed keys settle for 800 ms, so a half-typed key is not sent). Calls made while one is at work share one more question after it; an answer asked for before the lists changed (`version`) is dropped, and the engine asks again. After a successful refresh it syncs the cookies, then raises alerts.
+`board_overview` fetches `/api/stories` and `/api/accounts` together. The engine asks every `REFRESH_MS` (10 min), at start, when a story is opened (`handleSelectBook`), when a scan starts, and when the key changes (typed keys settle for 800 ms, so a half-typed key is not sent). While the page of a locked story is open, `useOpenStoryRefresh` also asks every minute, except while the window is hidden: right after a launch the server posts chapters every few minutes. Calls made while one is at work share one more question after it; an answer asked for before the lists changed (`version`) is dropped, and the engine asks again. After a successful refresh it syncs the cookies, then raises alerts.
 
 Time limits (`board_server.rs`): 10 s to connect; 30 s in all for `board_me` and `board_overview`, which the server answers by itself, so that one that hangs does not hold up a scan; 120 s for every other call (creating a story and syncing a cookie make the server ask TTC).
 
-Alerts (`alertsOf`): an account `needs_login` ("Cần đăng nhập lại TTC", button "Đăng nhập lại"), and a story in `error` ("Nổi bảng qua server đã dừng", button "Mở truyện"; not when its account needs a login: one alert, not two). Each is shown in `BoardAlerts` while it holds; the desktop notification goes out once per alert (`alerted` is saved; a key leaves it when the incident is over).
+Alerts (`alertsOf`): an account `needs_login` ("Cần đăng nhập lại TTC", button "Đăng nhập lại"), and a story in `error` ("Nổi bảng qua server đã dừng", button "Mở truyện"; not when its account needs a login: one alert, not two). Each is shown in `BoardAlerts` while it holds, none while no API key is set; the desktop notification goes out once per alert (`alerted` is saved, also without a key; an entry leaves it when the incident is over). "Mở truyện" may have to look the story up on TTC; pressed for another alert meanwhile, the last press counts.
 
 ### Cookie sync
 
@@ -516,7 +517,7 @@ Alerts (`alertsOf`): an account `needs_login` ("Cần đăng nhập lại TTC", 
 
 | When | Sent | Not sent |
 |------|------|----------|
-| After every successful refresh (start, 10 min, story opened, scan started, key changed) | an account the server has, when the server marks it `needs_login` or the local `loggedInAt` is newer than the server's | the local login is `needsLogin` (TTC refused it already); the local `loggedInAt` is unknown while the server's account is ok; an account the server does not have |
+| After every successful refresh (see above) | an account the server has, when the server marks it `needs_login` or the local `loggedInAt` is newer than the server's | the local login is `needsLogin` (TTC refused it already); the local `loggedInAt` is unknown while the server's account is ok; an account the server does not have |
 | `ttc://accounts-changed` (login, switch, logout, verification) | the same rule, at once | before the first successful refresh with this key: until then the known accounts may be another user's |
 | Launch (`giveCookie`) | the story's account when the server lacks it or has it not ok | the server has it ok, and the lists are for this key |
 
@@ -532,7 +533,7 @@ A story is locked when `engine.lockReason(bookId) !== null`. It is the lock, not
 |--------|-------|
 | `LAUNCH_LOCK` | a launch of the story waits or runs |
 | `STORY_LOCK` | the story is in the lists (saved, so it holds offline and after a restart) |
-| `MAYBE_LOCK` | `maybeOnServer`: a create got no clear refusal (lost reply, 5xx, `story_exists`), until a refresh succeeds or "Bỏ liên kết trên máy này" (`forget`, offered only when there is no key or the key is refused) |
+| `MAYBE_LOCK` | `maybeOnServer`: a create got no clear refusal (lost reply, 5xx, `story_exists`), until a refresh succeeds or "Bỏ liên kết trên máy này" (`forget`, offered only when there is no key or the key is refused; when the server just does not answer, the controls say that clearing the key brings the button) |
 
 | Who asks | Effect |
 |----------|--------|
@@ -543,6 +544,8 @@ A story is locked when `engine.lockReason(bookId) !== null`. It is the lock, not
 | `useAbandonCheck` | a listed story that is `running` is left alone; a paused, caught up or failed one is checked as usual; a lock without the story listed is left alone with its text |
 
 Known gap: a normal upload already queued or running when a refresh finds the story on the server is not stopped (it needs a second machine to happen); the queue in the header still shows and cancels it.
+
+Pausing or removing a story also stops a run of the server that is posting it: the server asks before each batch (up to 100 chapters) whether the story is still there and running. A batch already on its way to TTC may still land after the story is unlocked here.
 
 ### Settings: three copies
 
@@ -569,7 +572,7 @@ The server cuts the originals itself, with its own copy of the splitting code. T
 | `text-formatter/utils/formatter.ts`, `shared/utils/regex.ts` | `shared/split/formatter.ts`, `regex.ts` | NovelKit |
 | `utils/localChapters.ts`: `parseLocalChapters`, `applyChapterPrices` | `shared/split/oracle.ts` (tests only: the answer the server's cut is compared with) | NovelKit |
 | `utils/syncCompare.ts`: `compareChapters` | `shared/sync/compare.ts` (reshaped) | NovelKit |
-| `utils/originals.ts`: `readOriginals`, `naturalTitleSort` | `shared/split/originals.ts` | the same function in both; each header names the other repo as the source, so change both |
+| `utils/originals.ts`: `readOriginals`, `naturalTitleSort` | `shared/split/originals.ts` | NovelKit |
 | `board/types.ts` | `shared/types.ts` | ttc-uploader |
 
 After a change, make it in the other repo too and run its tests from PowerShell (`npm test`); `shared/split/equivalence.test.ts` cuts the same folders with the server's `planParts` and with `parseLocalChapters` and compares every part. The headers of the copies name the commit they were taken from.
@@ -636,6 +639,6 @@ TTC checks the requests of its chapter upload (`/luu-cac-chuong`) and create-sto
 5. **Upload queue is in-memory only**: Pending jobs are lost on app restart
 6. **AI key storage**: the AI API key is kept with the other settings in `user_data.json` in the app data dir (plain text, this machine only)
 7. **Source sites can change**: the AI fill reads unsigned web pages/endpoints; a layout or anti-bot change on Fanqie / QQ / Qidian breaks that source until its parser is updated
-8. **Update-board server, two machines**: the lists are refreshed every 10 minutes and when a story or a scan is opened, with no request before each push. Two machines pushing the same story within minutes can replace each other's chapters; a normal upload already queued when a refresh finds the story on the server is not stopped
+8. **Update-board server, two machines**: the lists are refreshed every 10 minutes (every minute while a locked story is open) and when a story or a scan is opened, with no request before each push. Two machines pushing the same story within minutes can replace each other's chapters; a normal upload already queued when a refresh finds the story on the server is not stopped
 9. **Update-board server, one user per machine**: switching to another API key replaces the stored lists, and with them the locks of the first user's stories
 

@@ -199,9 +199,9 @@ resync / initial batch / one chapter / caught up) and uploads through the upload
 Update-board server (board/): BoardProvider (App, desktop, outside DripProvider) → BoardEngine, a store
 for useSyncExternalStore saved as nk_ttc_board. The server (ttc.vn-converter.org, repo ttc-uploader)
 holds a story's original chapters, settings and TTC login and posts it to TTC every 12 hours. The
-engine keeps its lists (refreshed every 10 min), gives it the newer TTC cookies (cookieSync.ts), raises
-alerts, and runs the commands: check → launch / push (folderCheck.ts), saveSettings, pause, resume,
-remove. The desktop needs an API key issued by the server's owner (Settings → Server nổi bảng).
+engine keeps its lists (refreshed every 10 min, every minute while the page of a story it has is open),
+gives it the newer TTC cookies (cookieSync.ts), raises alerts, and runs the commands: check → launch /
+push (folderCheck.ts), saveSettings, pause, resume, remove. The desktop needs an API key issued by the server's owner (Settings → Server nổi bảng).
 
 Revenue ("Doanh thu", revenue/): RevenueProvider (App, desktop) → RevenueEngine per active account;
 RevenueTicker in the shared Header (today's hoa, counting up) → RevenueModal (days, hours, stories).
@@ -243,7 +243,7 @@ Create story (CreateBookModal → useCreateBook):
 - All of them reuse the shared `reqwest::Client` via `ttc::client::get_client()`. Adding a source means: a host in `TEXT_SOURCES` (Rust), a branch in `sources/detect.ts`, a parser in `sources/parse.ts`, and a line in the `#[ignore]` live test.
 
 **Update-board server** (`board_server.rs`, outside `ttc/`, reached through `ttc-uploader/board/`):
-- Commands `board_me`, `board_overview`, `board_sync_account`, `board_create_story`, `board_update_settings`, `board_story_action`, `board_remove_story`, `board_push` (emits `board://push-progress`). The origin is fixed (`https://ttc.vn-converter.org`; a debug build takes `NOVELKIT_BOARD_ORIGIN` instead, to test against a local server). The API key goes only in the `Authorization` header and never into an error or a log; its own client follows no redirect (a 307 would carry the cookie elsewhere). `board_sync_account` takes a username: the cookie is read in Rust and goes to the server only. Errors come back as `{ status, code, message, details }`.
+- Commands `board_me`, `board_overview`, `board_sync_account`, `board_create_story`, `board_update_settings`, `board_story_action`, `board_remove_story`, `board_push` (emits `board://push-progress`). The origin is fixed (`https://ttc.vn-converter.org`; a debug build takes `NOVELKIT_BOARD_ORIGIN` instead, to test against a local server). The API key goes only in the `Authorization` header and never into an error or a log; its own client follows no redirect (a 307 would carry the cookie elsewhere). 10 s to connect; 30 s in all for `board_me` / `board_overview`, 120 s for the calls that make the server ask TTC. `board_sync_account` takes a username: the cookie is read in Rust and goes to the server only. Errors come back as `{ status, code, message, details }`.
 
 **AI settings** live in `AppSettings.ai` (`features/settings/types.ts`): engine (`api` | `agy`); for `api` the provider (`gemini` | `openai`) and per provider `apiKey` / `model` / `baseUrl`; for `agy` its `model` (empty = agy's default) and `path` (empty = find it). Every AI call goes through `generateJson(ai, system, user)` in `ttc-uploader/ai/client.ts`, which picks `ai_generate_json` or `agy_generate_json`. They are global only (never per-book) and stored with the other settings (`user_data.json` on desktop, see below). The Mèo Truyện token is `AppSettings.meoTruyen.token`, global only as well.
 
@@ -410,7 +410,7 @@ Use `usePersistentState` (or `storeGet` / `storeSet` from `shared/utils/persiste
 
 #### 6c. Update-Board Server (`ttc-uploader/board/`)
 The server's copy of a published story is the real one. Rules that are easy to break:
-- **Settings go up only on "Lưu lên server"** (`engine.saveSettings`). A listed story's per-book settings mirror the server's (`mirrorPatch`); a toolbar edit stays local ("Chưa lưu"), so a global setting change or a push never re-cuts what is on TTC. Any change of a split field (`SPLIT_FIELDS`) always asks first: `originalsOnTtc` can be 10 minutes old while the server posts.
+- **Settings go up only on "Lưu lên server"** (`engine.saveSettings`). A listed story's per-book settings mirror the server's (`mirrorPatch`); a toolbar edit stays local ("Chưa lưu"), so a global setting change or a push never re-cuts what is on TTC. Any change of a split field (`SPLIT_FIELDS`) always asks first: `originalsOnTtc` is as old as the last refresh, while the server posts.
 - **The lists change only through `BoardEngine.setLists`**: the stored `StoryView` is the base that tells an unsaved edit from an old value. A story leaving them writes the server's last values over unsaved edits, so a normal upload cuts like the chapters on TTC.
 - **A lock is `engine.lockReason(bookId) !== null`, never "the story is in the list"**: it also covers a launch in progress and "may be on the server" (a create with no clear refusal, until a refresh succeeds). Every place that posts to TTC asks it (upload toolbar, drip at the start of an evaluation and before `enqueue`, "Quét chương mới", "Check vô hố").
 - **`check` → `launch` / `push` carry a `digest`** (folder + the six split settings compared with + the server's `originalsTotal`); the engine rebuilds it and refuses with `check_again` when it differs. Never push without it.
@@ -418,7 +418,7 @@ The server's copy of a published story is the real one. Rules that are easy to b
 - Whole chapters are sorted, not their parts (`parseLocalChapters`, name mode), and an HTML reply to an upload batch, even HTTP 200, is a failure (`read_batch_reply`): never count an unclear reply as posted.
 
 #### 6d. Code Copied From or To the ttc-uploader Repo
-`ttc-uploader/shared/split/` holds copies of `chapter-splitter/utils/splitter.ts`, `text-formatter/utils/formatter.ts`, `shared/utils/regex.ts`, and (tests only, `oracle.ts`) `parseLocalChapters` / `applyChapterPrices`; `shared/sync/compare.ts` is a copy of `utils/syncCompare.ts`; `readOriginals` / `naturalTitleSort` of `utils/originals.ts` exist in both; `board/types.ts` is a copy of that repo's `shared/types.ts`. After touching any of them, make the same change in the other repo and run its tests (`npm test` in PowerShell; `shared/split/equivalence.test.ts` compares the server's cut with `parseLocalChapters`). Details: "Update-board server" in `docs/ttc_uploader_tech.md`.
+`ttc-uploader/shared/split/` holds copies of `chapter-splitter/utils/splitter.ts`, `text-formatter/utils/formatter.ts`, `shared/utils/regex.ts`, `readOriginals` / `naturalTitleSort` of `utils/originals.ts`, and (tests only, `oracle.ts`) `parseLocalChapters` / `applyChapterPrices`; `shared/sync/compare.ts` is a copy of `utils/syncCompare.ts`; `board/types.ts` is a copy of that repo's `shared/types.ts`. After touching any of them, make the same change in the other repo and run its tests (`npm test` in PowerShell; `shared/split/equivalence.test.ts` compares the server's cut with `parseLocalChapters`). Details: "Update-board server" in `docs/ttc_uploader_tech.md`.
 
 #### 7. Tauri Managed State in TTC Backend
 Three structs are registered as Tauri managed state for the TTC feature:

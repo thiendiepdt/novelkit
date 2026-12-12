@@ -1,8 +1,8 @@
 /**
  * Reads a folder as ORIGINAL chapters (not yet split by word count), in the order the TTC uploader
- * server uses. `readOriginals` and `naturalTitleSort` are copied from the ttc-uploader repo
- * (`shared/split/originals.ts`); keep them in step with it, since both sides must produce the same
- * list of chapters or chapters on TTC get overwritten.
+ * server uses. This is the source of `readOriginals` and `naturalTitleSort`: the ttc-uploader repo
+ * has a copy (`shared/split/originals.ts`), to be changed with it, since both sides must produce
+ * the same list of chapters or chapters on TTC get overwritten.
  */
 import { splitFilesByFirstLine, splitMultipleChapters, type ChapterFile } from '@/features/chapter-splitter/utils/splitter';
 import type { LocalParseOptions } from './localChapters';
