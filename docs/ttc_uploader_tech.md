@@ -151,10 +151,10 @@ Each batch of up to 100 chapters is posted and TTC's answer decides what happens
 | TTC answers | Meaning |
 |-------------|---------|
 | 2xx, body starts with `<` | Refused: "TTC trả về trang web thay vì kết quả, có thể phiên đăng nhập đã hết hạn". TTC answers an expired session with its login page and a 200; counting that as posted would lose every remaining batch without a word |
-| 2xx, empty or plain text | Posted (as before) |
+| 2xx, any other body that is not a JSON object (empty, plain text, an array, a number) | Posted (as before) |
 | 2xx JSON object with `success: true` | Posted; `newNonce`, when present, replaces the nonce |
 | 2xx JSON object otherwise | by its `message`: "chờ Ns" → wait; mentions csrf / nonce / token → tokens rejected; else Refused with the message (never the raw body, it may carry a nonce) |
-| non-2xx | the `message` of the body is read the same way; HTTP 429 or "quá nhanh" also counts as wait; HTTP 403 / 419 means tokens rejected; else Refused (`describe_http_failure`) |
+| non-2xx | the `message` of the body is read the same way; for HTTP 429 or a body containing "quá nhanh" the "chờ Ns" is searched in the message and the whole body, otherwise in the message only (no "chờ Ns" found: the reply goes on to the token check); HTTP 403 / 419 means tokens rejected; else Refused (`describe_http_failure`) |
 | a body lost mid-read | the batch fails: an unread answer is never counted as posted |
 
 A wait sleeps N+2 seconds (cancel is seen each second) and the batch is posted again, up to `WAIT_MAX` = 3 times. Rejected tokens: `/dang-chuong/{id}` is loaded again for a new CSRF token and nonce (`TOKEN_REFETCH_MAX` = 2 times per batch, the page load itself retried as described under "Check vô hố"), then the batch is posted again. A cancel is honoured before every request and during the refetch.
@@ -470,7 +470,7 @@ src-tauri/src/board_server.rs      the HTTP calls, the push
 ### Flow
 
 ```
-check(bookId, account)                       sends nothing that changes the server
+check(bookId, account)                       changes no story; a refresh it may trigger can still sync a cookie
   wait for lists of this key (refresh) → read folder (worker manifestInfo, cut with the settings the SERVER has
   for a listed story, this machine's for a new one) → (unless `same`) every chapter on TTC (fetchRemote) → compareChapters
   → invalid { reason } | same (nothing changed since this machine's last push) | ready { digest, newCount, overwrite, shrink }
@@ -497,7 +497,7 @@ board_push (Rust)
 - `sent` counts the texts the server lacked (equal contents are sent once), `total` all original chapters. The progress event's `total` is the texts to send, not the chapters.
 - `pushed[bookId]` is the digest of the folder last pushed from this machine; it is cleared when a push starts and set when the answer comes, so a push with no answer is never taken for done. `check` says `same` only when it equals the folder's digest and the server's `originalsTotal` equals the count.
 - **`digest`** (`agreementOf`) = the folder (`sourceMode` + every original's ordinal, title and content, hashed by `cyrb53`: it only tells "changed", the hash the server gets is sha256 from Rust) + the six split settings the check compared with + the server's `originalsTotal` (null: not listed). It stands for everything the user agreed to. `launch` and `push` rebuild it and refuse with `check_again` when it differs, so the engine enforces the agreement, not the UI.
-- A push of a story with unsaved local settings is allowed: it sends chapters only, the server cuts with its own saved settings, and `check` compared with exactly those.
+- The engine and the scan allow a push of a story with unsaved local settings: it sends chapters only, the server cuts with its own saved settings, and `check` compared with exactly those. The story page still blocks its "Đẩy chương mới" button while there are unsaved edits (`BoardBookControls`), so the user saves or undoes them first.
 - Every command (`check` excluded) is given the key it starts with; it stops with `key_changed` when the key changes before a request or before its answer is used. Switching to another user's key replaces the stored lists (one machine belongs to one uploader).
 
 ### Lists, refresh, alerts
