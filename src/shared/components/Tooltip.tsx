@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, type ReactNode } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
@@ -15,6 +15,8 @@ interface TooltipProps {
 }
 
 const GAP = 8;
+/** Kept between the tooltip and the left and right edges of the window. */
+const EDGE = 8;
 
 /**
  * Lightweight, theme-styled tooltip. Renders into a portal with fixed
@@ -66,6 +68,17 @@ export function Tooltip({ content, side = 'top', delay = 250, className = '', ch
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 
+  // Centred on its target, a wide tooltip near the side of the window would be cut off: push it back in.
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bubbleRef.current;
+    if (!open || !el) return;
+    el.style.marginLeft = '0px';
+    const { left, right } = el.getBoundingClientRect();
+    const shift = left < EDGE ? EDGE - left : Math.min(0, window.innerWidth - EDGE - right);
+    el.style.marginLeft = `${shift}px`;
+  }, [open, coords, content]);
+
   if (!content) return <>{children}</>;
 
   const translate =
@@ -87,6 +100,7 @@ export function Tooltip({ content, side = 'top', delay = 250, className = '', ch
       {open &&
         createPortal(
           <div
+            ref={bubbleRef}
             role="tooltip"
             style={{ position: 'fixed', top: coords.top, left: coords.left, transform: translate }}
             className="pointer-events-none z-[9999] max-w-xs rounded-lg border border-border-gold bg-bg-glass px-2.5 py-1.5 text-xs leading-snug text-text-primary shadow-xl backdrop-blur-md"
