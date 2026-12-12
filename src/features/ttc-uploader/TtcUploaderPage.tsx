@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { isTauri } from '@/shared/utils/platform';
 import { Monitor, Scale, Upload, ClipboardList, AlertTriangle } from 'lucide-react';
 import { useTtcAuth } from './hooks/useTtcAuth';
@@ -132,6 +132,19 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
 
   /** Why the story of an alert of the server could not be opened, shown above the list. */
   const [openError, setOpenError] = useState<string | null>(null);
+  /** The story being looked up (state, to show it) and the lookup that may still answer (ref, to ignore the others). */
+  const [opening, setOpening] = useState<number | null>(null);
+  const lookup = useRef({ token: 0, running: false });
+  // Whatever the user opens or leaves meanwhile wins: a late answer of the lookup does nothing.
+  const view = [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync, showDrip];
+  const [viewSeen, setViewSeen] = useState(view);
+  if (view.some((part, i) => part !== viewSeen[i])) {
+    setViewSeen(view);
+    setOpening(null);
+  }
+  useEffect(() => {
+    lookup.current = { token: lookup.current.token + 1, running: false };
+  }, [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync, showDrip]);
   /**
    * Open the story of an alert. The loaded list may not have it (another page, another status, a
    * search), so TTC is asked for all the stories of the account.
@@ -140,12 +153,22 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
     setOpenError(null);
     const known = books.allBooks.find((b) => b.id === bookId);
     if (known) return handleSelectBook(known);
+    if (lookup.current.running) return;
     const title = boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? `số ${bookId}`;
+    const { token } = lookup.current;
+    lookup.current.running = true;
+    setOpening(bookId);
     try {
       const book = (await fetchAllBooks('ongoing,full,paused')).find((b) => b.id === bookId);
+      if (token !== lookup.current.token) return;
+      lookup.current.running = false;
+      setOpening(null);
       if (book) handleSelectBook(book);
       else setOpenError(`Không tìm thấy truyện “${title}” trên TTC: có thể đã bị xóa hoặc không còn thuộc tài khoản này.`);
     } catch (e) {
+      if (token !== lookup.current.token) return;
+      lookup.current.running = false;
+      setOpening(null);
       setOpenError(`Không mở được truyện “${title}”: ${e instanceof Error && e.message ? e.message : String(e)}`);
     }
   };
@@ -375,7 +398,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
         </div>
       )}
 
-      <BoardAlerts account={account.username} onRelogin={auth.addAccount} onOpenBook={(id) => void openBoardBook(id)} />
+      <BoardAlerts account={account.username} opening={opening} onRelogin={auth.addAccount} onOpenBook={(id) => void openBoardBook(id)} />
 
       {auth.error && (
         <div className="bg-crimson/10 border border-crimson/30 rounded-lg p-3 mb-3 text-sm text-crimson flex items-center justify-between gap-3">

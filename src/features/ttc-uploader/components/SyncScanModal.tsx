@@ -302,7 +302,9 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                       </p>
                     )}
                     {state.kind === 'server-busy' && (
-                      <p className="text-xs text-text-dim mt-0.5">Đang đẩy lên server: quét lại khi xong để xem kết quả</p>
+                      <p className="text-xs text-text-dim mt-0.5">
+                        {job ? 'Server đang xử lý truyện này, quét lại khi xong' : 'Đã xử lý xong, bấm “Quét lại” để kiểm tra'}
+                      </p>
                     )}
                     {state.kind === 'server-changed' && (
                       <div className="mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>

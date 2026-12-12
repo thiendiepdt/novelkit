@@ -165,8 +165,9 @@ export function useSyncScan(account?: string | null) {
     if (engine) {
       // Before everything: a story the server publishes is never given to TTC, dripping or not.
       if (engine.storyOf(book.id)) {
-        if (refreshErrorRef.current !== null) return { kind: 'invalid', reason: refreshErrorRef.current };
+        // A story that is being pushed is told as such, whatever the refresh said.
         if (engine.getSnapshot().busyBooks.includes(book.id)) return { kind: 'server-busy' };
+        if (refreshErrorRef.current !== null) return { kind: 'invalid', reason: refreshErrorRef.current };
         return scanServerBook(book);
       }
       const lock = engine.lockReason(book.id);

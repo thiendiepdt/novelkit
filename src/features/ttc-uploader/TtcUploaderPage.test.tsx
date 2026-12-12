@@ -32,21 +32,29 @@ vi.mock('./components', async (original) => {
   const none = Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, () => null]));
   return {
     ...none,
-    BookCard: ({ book, onResync, boardStory }: { book: TtcStory; onResync: (book: TtcStory) => void; boardStory?: StoryView }) => (
+    BookCard: ({ book, onResync, onEdit, boardStory }: { book: TtcStory; onResync: (book: TtcStory) => void; onEdit: (id: number) => void; boardStory?: StoryView }) => (
       <>
         <button onClick={() => onResync(book)}>{book.title}</button>
+        <button onClick={() => onEdit(book.id)}>sửa</button>
         <p data-testid="card">{boardStory ? `server ${boardStory.status}` : 'no server'}</p>
       </>
     ),
-    BoardAlerts: ({ account, onRelogin, onOpenBook }: ComponentProps<typeof BoardAlerts>) => (
+    BoardAlerts: ({ account, opening, onRelogin, onOpenBook }: ComponentProps<typeof BoardAlerts>) => (
       <>
         <p data-testid="alerts-account">{account}</p>
         <button onClick={onRelogin}>đăng nhập lại</button>
         <button onClick={() => onOpenBook(7)}>mở truyện 7</button>
-        <button onClick={() => onOpenBook(9)}>mở truyện 9</button>
+        <button disabled={opening === 9} onClick={() => onOpenBook(9)}>
+          {opening === 9 ? 'Đang mở...' : 'mở truyện 9'}
+        </button>
       </>
     ),
-    BookDetailHeader: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>Quay lại</button>,
+    BookDetailHeader: ({ book, onBack }: { book: TtcStory; onBack: () => void }) => (
+      <>
+        <p data-testid="open-book">{book.title}</p>
+        <button onClick={onBack}>Quay lại</button>
+      </>
+    ),
     UploadToolbar: ({ uploadMode, uploadModeLock, onUploadModeChange, modeControls }: ComponentProps<typeof UploadToolbar>) => (
       <>
         <p data-testid="toolbar">{`${uploadMode} | ${uploadModeLock}`}</p>
@@ -135,6 +143,60 @@ describe('TtcUploaderPage: how the open story is published', () => {
     click('mở truyện 9');
     await act(() => Promise.resolve());
     expect(screen.getByRole('alert').textContent).toContain('HTTP 502');
+  });
+
+  /** A lookup that stays open until `finish` says what TTC returns. */
+  function slowLookup() {
+    let finish!: (books: TtcStory[]) => void;
+    fetchAllBooks.mockReturnValueOnce(new Promise<TtcStory[]>((resolve) => { finish = resolve; }));
+    return (books: TtcStory[]) => act(async () => finish(books));
+  }
+  const NINE = { id: 9, title: 'Truyện Chín' } as TtcStory;
+  const withNine = { stories: [{ ttcBookId: 9, status: 'error' as const, title: 'Truyện Chín' }] };
+
+  it('shows that a lookup runs, and does one lookup for two presses', async () => {
+    open(withNine);
+    const finish = slowLookup();
+    click('mở truyện 9');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Đang mở...' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Đang mở...' }));
+    expect(fetchAllBooks).toHaveBeenCalledTimes(1);
+    await finish([NINE]);
+    expect(screen.getByTestId('open-book').textContent).toBe('Truyện Chín');
+    expect(screen.queryByRole('button', { name: 'Đang mở...' })).toBeNull();
+  });
+
+  it('leaves the story the user opened meanwhile open, and says nothing', async () => {
+    open(withNine);
+    const finish = slowLookup();
+    click('mở truyện 9');
+    click('Truyện A');
+    await finish([NINE]);
+    expect(screen.getByTestId('open-book').textContent).toBe('Truyện A');
+  });
+
+  it('leaves a modal that was opened meanwhile alone, and says nothing when TTC has not the story', async () => {
+    open(withNine);
+    const finish = slowLookup();
+    click('mở truyện 9');
+    click('sửa');
+    await finish([NINE]);
+    expect(screen.queryByTestId('open-book')).toBeNull();
+    const finishMissing = slowLookup();
+    click('mở truyện 9');
+    click('Truyện A');
+    await finishMissing([]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not say that a lookup failed after the user went elsewhere', async () => {
+    open(withNine);
+    let fail!: (e: unknown) => void;
+    fetchAllBooks.mockReturnValueOnce(new Promise<TtcStory[]>((_, reject) => { fail = reject; }));
+    click('mở truyện 9');
+    click('Truyện A');
+    await act(async () => fail(new Error('HTTP 502')));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('does not ask TTC for a story that is in the loaded list', () => {

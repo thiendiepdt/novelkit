@@ -4,6 +4,8 @@ import { useBoard } from '../board';
 interface BoardAlertsProps {
   /** Username of the active TTC account: only its stories can be opened here. */
   account: string;
+  /** Id of the story being looked up to open it: its button waits. */
+  opening?: number | null;
   /** Open the TTC login, for an account the server cannot use any more. */
   onRelogin: () => void;
   /** Open a story the server stopped posting. */
@@ -14,7 +16,7 @@ const ACTION =
   'text-xs font-bold bg-crimson text-white px-3 py-1.5 rounded-lg hover:bg-crimson/90 cursor-pointer whitespace-nowrap';
 
 /** What the update-board server needs from the user: a TTC login, or a look at a story it stopped. */
-export function BoardAlerts({ account, onRelogin, onOpenBook }: BoardAlertsProps) {
+export function BoardAlerts({ account, opening = null, onRelogin, onOpenBook }: BoardAlertsProps) {
   const { snapshot } = useBoard();
   const alerts = snapshot?.alerts ?? [];
   if (alerts.length === 0) return null;
@@ -42,12 +44,12 @@ export function BoardAlerts({ account, onRelogin, onOpenBook }: BoardAlertsProps
               {foreign && <span className="text-[11px] text-purple truncate max-w-32">@{owner}</span>}
               <button
                 type="button"
-                disabled={foreign}
+                disabled={foreign || opening === alert.bookId}
                 title={foreign ? `Truyện của tài khoản ${owner}` : undefined}
                 onClick={() => onOpenBook(alert.bookId!)}
                 className={`${ACTION} disabled:opacity-50 disabled:cursor-default`}
               >
-                Mở truyện
+                {opening === alert.bookId ? 'Đang mở...' : 'Mở truyện'}
               </button>
             </div>
           ) : (

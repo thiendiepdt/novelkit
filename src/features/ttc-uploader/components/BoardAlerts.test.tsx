@@ -14,13 +14,17 @@ const ACCOUNT: BoardAlert = {
 };
 const STORY: BoardAlert = { key: 'story:12', title: 'Nổi bảng qua server đã dừng', body: '“Truyện A”: HTTP 500', bookId: 7 };
 
-function show(alerts: BoardAlert[] | null, stories: Pick<StoryView, 'ttcBookId' | 'account'>[] = [{ ttcBookId: 7, account: 'me' }]) {
+function show(
+  alerts: BoardAlert[] | null,
+  stories: Pick<StoryView, 'ttcBookId' | 'account'>[] = [{ ttcBookId: 7, account: 'me' }],
+  opening: number | null = null,
+) {
   const onRelogin = vi.fn();
   const onOpenBook = vi.fn();
   const snapshot = alerts && ({ alerts, stories } as BoardSnapshot);
   const { container } = render(
     <BoardContext.Provider value={{ engine: {} as BoardEngine, snapshot }}>
-      <BoardAlerts account="me" onRelogin={onRelogin} onOpenBook={onOpenBook} />
+      <BoardAlerts account="me" opening={opening} onRelogin={onRelogin} onOpenBook={onOpenBook} />
     </BoardContext.Provider>,
   );
   return { container, onRelogin, onOpenBook };
@@ -82,5 +86,13 @@ describe('BoardAlerts', () => {
     expect(box.className).toContain('max-h-');
     expect(box.className).toContain('overflow-y-auto');
     expect(box.contains(screen.getByText(STORY.title))).toBe(true);
+  });
+
+  it('shows that the story is being looked up, and does not take a second press', () => {
+    const { onOpenBook } = show([STORY], [{ ttcBookId: 7, account: 'me' }], 7);
+    const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Đang mở...' });
+    expect(open.disabled).toBe(true);
+    fireEvent.click(open);
+    expect(onOpenBook).not.toHaveBeenCalled();
   });
 });

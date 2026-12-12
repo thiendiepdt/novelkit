@@ -322,6 +322,15 @@ describe('useSyncScan', () => {
       expect(stateOf(result.current.rows, 1)).toMatchObject({ kind: 'new' });
     });
 
+    it('shows a story that is still being pushed as busy, not with the error of a failed refresh', async () => {
+      listed = new Set([2, 3]);
+      locks = { 2: LOCK, 3: LOCK };
+      snap = { busyBooks: [2], activity: null, error: 'Không hỏi được server: hết thời gian' };
+      const { result } = await scan();
+      expect(stateOf(result.current.rows, 2)).toEqual({ kind: 'server-busy' });
+      expect(stateOf(result.current.rows, 3)).toEqual({ kind: 'invalid', reason: 'Không hỏi được server: hết thời gian' });
+    });
+
     it('hands all selected stories to the engine at once, and a failure does not touch the others', async () => {
       const { result } = await scan();
       let queued = NONE;

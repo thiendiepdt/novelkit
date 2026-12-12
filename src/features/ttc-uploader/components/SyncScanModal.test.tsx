@@ -144,8 +144,15 @@ describe('SyncScanModal', () => {
       h.serverJobs = { 6: { status: 'uploading' } };
       render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
       expect(screen.getByText('Đang đẩy...')).toBeTruthy();
-      expect(screen.getByText(/Đang đẩy lên server/)).toBeTruthy();
+      expect(screen.getByText('Server đang xử lý truyện này, quét lại khi xong')).toBeTruthy();
       expect((screen.getByLabelText('Đẩy lên server: Truyện 6') as HTMLInputElement).disabled).toBe(true);
+    });
+
+    it('says to scan again once the command of a story has ended', () => {
+      h.rows = [row(6, { kind: 'server-busy' })];
+      render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+      expect(screen.getByText('Đã xử lý xong, bấm “Quét lại” để kiểm tra')).toBeTruthy();
+      expect(screen.queryByText(/Server đang xử lý/)).toBeNull();
     });
 
     it('does not say "0 chương" for a folder that only changed', () => {
