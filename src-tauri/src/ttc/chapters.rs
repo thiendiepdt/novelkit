@@ -238,7 +238,7 @@ pub async fn ttc_upload_chapters(
     let ua = user_agent(&app);
 
     // Fetch Tokens
-    let (csrf_token, upload_nonce) =
+    let (mut csrf_token, upload_nonce) =
         match ttc_fetch_upload_tokens(&client, &base_url, &session, &ua, options.book_id).await {
             Ok(tokens) => tokens,
             Err(e) => return Err(e),
@@ -304,13 +304,12 @@ pub async fn ttc_upload_chapters(
 
         let url = format!("{}/luu-cac-chuong/{}", base_url, options.book_id);
 
-        // Set when this batch is rejected; a failed batch aborts the whole job.
-        let mut batch_failure: Option<String> = None;
-        let mut attempts = 0;
-        'retry_loop: while attempts < 3 {
-            attempts += 1;
-
-            match client
+        // Every way out of this loop is decided here: `Some(reason)` is a failed batch that
+        // aborts the job, `None` is a posted batch. Cancellation returns early. No other exit.
+        let mut refetches = 0u32;
+        let mut waits = 0u32;
+        let batch_failure: Option<String> = loop {
+            let resp = match client
                 .post(&url)
                 .header("Cookie", format!("session={}", session))
                 .header("User-Agent", &ua)
@@ -325,129 +324,107 @@ pub async fn ttc_upload_chapters(
                 .send()
                 .await
             {
-                Ok(resp) if resp.status().is_success() => {
-                    let body_text = resp.text().await.unwrap_or_default();
-                    if let Ok(json_resp) = serde_json::from_str::<UploadChapterResponse>(&body_text)
-                    {
-                        if json_resp.success {
-                            success_count += chunk_size;
-                            if let Some(new_nonce) = json_resp.new_nonce {
-                                current_nonce = new_nonce;
-                            }
-                            break 'retry_loop;
-                        } else {
-                            if let Some(msg) = &json_resp.message {
-                                if let Some(caps) =
-                                    Regex::new(r"chờ\s+(\d+)s").unwrap().captures(msg)
-                                {
-                                    let wait_secs: u64 = caps[1].parse().unwrap_or(60);
-                                    log::warn!("Bị giới hạn tốc độ. Chờ {}s...", wait_secs);
-
-                                    app.emit(
-                                        "ttc://upload-progress",
-                                        UploadProgressEvent {
-                                            job_id: Some(job_id.clone()),
-                                            current: success_count + fail_count,
-                                            total,
-                                            current_title: format!(
-                                                "Tạm dừng chờ {}s...",
-                                                wait_secs
-                                            ),
-                                            success: success_count,
-                                            failed: fail_count,
-                                            status: "uploading".into(),
-                                            message: Some(msg.clone()),
-                                        },
-                                    )
-                                    .ok();
-
-                                    for _ in 0..wait_secs + 2 {
-                                        if cancel_flag.load(Ordering::SeqCst) {
-                                            return Err("Bị hủy bởi người dùng".to_string());
-                                        }
-                                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                                    }
-                                    continue 'retry_loop;
-                                }
-                            }
-                            fail_count += chunk_size;
-                            log::warn!("Upload failed for batch {}: {}", chunk_idx + 1, body_text);
-                            let reason = json_resp
-                                .message
-                                .clone()
-                                .filter(|m| !m.trim().is_empty())
-                                .unwrap_or_else(|| truncate_chars(&body_text, 200));
-                            batch_failure =
-                                Some(format!("{}: {}", chapter_range_label(chunk), reason));
-                            break 'retry_loop;
-                        }
-                    } else {
-                        success_count += chunk_size; // Fallback
-                        break 'retry_loop;
-                    }
-                }
-                Ok(resp) => {
-                    let status = resp.status();
-                    let body = resp.text().await.unwrap_or_default();
-
-                    if status == 429 || body.contains("quá nhanh") {
-                        if let Some(caps) = Regex::new(r"chờ\s+(\d+)s").unwrap().captures(&body) {
-                            let wait_secs: u64 = caps[1].parse().unwrap_or(60);
-                            log::warn!("HTTP 429. Chờ {}s...", wait_secs);
-
-                            app.emit(
-                                "ttc://upload-progress",
-                                UploadProgressEvent {
-                                    job_id: Some(job_id.clone()),
-                                    current: success_count + fail_count,
-                                    total,
-                                    current_title: format!(
-                                        "HTTP 429 - Tạm dừng chờ {}s...",
-                                        wait_secs
-                                    ),
-                                    success: success_count,
-                                    failed: fail_count,
-                                    status: "uploading".into(),
-                                    message: Some("Đang đăng chương quá nhanh".into()),
-                                },
-                            )
-                            .ok();
-
-                            for _ in 0..wait_secs + 2 {
-                                if cancel_flag.load(Ordering::SeqCst) {
-                                    return Err("Bị hủy bởi người dùng".to_string());
-                                }
-                                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                            }
-                            continue 'retry_loop;
-                        }
-                    }
-
-                    fail_count += chunk_size;
-                    log::warn!(
-                        "Upload failed for batch {}: HTTP {} - {}",
-                        chunk_idx + 1,
-                        status,
-                        body
-                    );
-                    batch_failure = Some(format!(
-                        "{}: {}",
-                        chapter_range_label(chunk),
-                        describe_http_failure(status, &body)
-                    ));
-                    break 'retry_loop;
-                }
+                Ok(resp) => resp,
                 Err(e) => {
-                    fail_count += chunk_size;
                     log::error!("Upload error for batch {}: {}", chunk_idx + 1, e);
-                    batch_failure = Some(format!(
+                    break Some(format!(
                         "{}: Lỗi kết nối - {}",
                         chapter_range_label(chunk),
                         e
                     ));
-                    break 'retry_loop;
+                }
+            };
+
+            let status = resp.status();
+            let body_text = resp.text().await.unwrap_or_default();
+
+            match read_batch_reply(status, &body_text) {
+                BatchReply::Posted { nonce } => {
+                    success_count += chunk_size;
+                    if let Some(new_nonce) = nonce {
+                        current_nonce = new_nonce;
+                    }
+                    break None;
+                }
+                BatchReply::Wait(wait_secs) => {
+                    if waits >= WAIT_MAX {
+                        break Some(format!(
+                            "{}: TTC vẫn bắt chờ sau {} lần",
+                            chapter_range_label(chunk),
+                            WAIT_MAX
+                        ));
+                    }
+                    waits += 1;
+
+                    let (title, message) = if status.is_success() {
+                        log::warn!("Bị giới hạn tốc độ. Chờ {}s...", wait_secs);
+                        (
+                            format!("Tạm dừng chờ {}s...", wait_secs),
+                            extract_server_message(&body_text),
+                        )
+                    } else {
+                        log::warn!("HTTP {}. Chờ {}s...", status.as_u16(), wait_secs);
+                        (
+                            format!("HTTP 429 - Tạm dừng chờ {}s...", wait_secs),
+                            Some("Đang đăng chương quá nhanh".to_string()),
+                        )
+                    };
+                    app.emit(
+                        "ttc://upload-progress",
+                        UploadProgressEvent {
+                            job_id: Some(job_id.clone()),
+                            current: success_count + fail_count,
+                            total,
+                            current_title: title,
+                            success: success_count,
+                            failed: fail_count,
+                            status: "uploading".into(),
+                            message,
+                        },
+                    )
+                    .ok();
+
+                    for _ in 0..wait_secs.saturating_add(2) {
+                        if cancel_flag.load(Ordering::SeqCst) {
+                            return Err("Bị hủy bởi người dùng".to_string());
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                }
+                BatchReply::TokenRejected => {
+                    if refetches >= TOKEN_REFETCH_MAX {
+                        break Some(format!(
+                            "{}: TTC liên tục từ chối token",
+                            chapter_range_label(chunk)
+                        ));
+                    }
+                    refetches += 1;
+                    log::warn!(
+                        "Batch {}: TTC rejected the upload tokens, fetching new ones ({}/{})",
+                        chunk_idx + 1,
+                        refetches,
+                        TOKEN_REFETCH_MAX
+                    );
+                    match ttc_fetch_upload_tokens(&client, &base_url, &session, &ua, options.book_id)
+                        .await
+                    {
+                        Ok((new_csrf, new_nonce)) => {
+                            csrf_token = new_csrf;
+                            current_nonce = new_nonce;
+                        }
+                        Err(e) => {
+                            break Some(format!("{}: {}", chapter_range_label(chunk), e));
+                        }
+                    }
+                }
+                BatchReply::Refused(reason) => {
+                    log::warn!("Upload failed for batch {}: {}", chunk_idx + 1, reason);
+                    break Some(format!("{}: {}", chapter_range_label(chunk), reason));
                 }
             }
+        };
+        if batch_failure.is_some() {
+            fail_count += chunk_size;
         }
 
         // One failed batch aborts the whole book: report the reason and stop.
@@ -508,6 +485,80 @@ pub async fn ttc_upload_chapters(
     Ok(())
 }
 
+// ─── Batch reply decision ─────────────────────────────────
+
+/// Fresh upload tokens fetched for one batch before it fails.
+const TOKEN_REFETCH_MAX: u32 = 2;
+/// "Please wait Ns" answers tolerated for one batch before it fails.
+const WAIT_MAX: u32 = 3;
+
+/// What TTC's answer to one posted batch means.
+#[derive(Debug, PartialEq)]
+enum BatchReply {
+    /// Batch accepted; `nonce: None` keeps the current upload nonce.
+    Posted { nonce: Option<String> },
+    /// TTC asks to wait this many seconds, then retry.
+    Wait(u64),
+    /// CSRF token or upload nonce rejected: fetch new ones and retry.
+    TokenRejected,
+    /// TTC refused the batch for good; the text is the reason.
+    Refused(String),
+}
+
+/// Decide what a batch answer means. Same rules as the server's `isTokenRejection` /
+/// `parseWaitSeconds`; a 2xx that is not JSON counts as posted.
+fn read_batch_reply(status: reqwest::StatusCode, body: &str) -> BatchReply {
+    let parsed = serde_json::from_str::<UploadChapterResponse>(body).ok();
+
+    if status.is_success() {
+        let Some(json) = parsed else {
+            return BatchReply::Posted { nonce: None };
+        };
+        if json.success {
+            return BatchReply::Posted { nonce: json.new_nonce };
+        }
+        let message = json.message.unwrap_or_default();
+        if let Some(secs) = parse_wait_seconds(&message) {
+            return BatchReply::Wait(secs);
+        }
+        if is_token_rejection(status, &message) {
+            return BatchReply::TokenRejected;
+        }
+        return BatchReply::Refused(if message.trim().is_empty() {
+            truncate_chars(body, 200)
+        } else {
+            message
+        });
+    }
+
+    // Error bodies may carry only a `message` (no `success`), so don't go through the struct.
+    let message = extract_message_field(body).unwrap_or_default();
+    let wait_source = if status == reqwest::StatusCode::TOO_MANY_REQUESTS || body.contains("quá nhanh") {
+        format!("{} {}", message, body)
+    } else {
+        message.clone()
+    };
+    if let Some(secs) = parse_wait_seconds(&wait_source) {
+        return BatchReply::Wait(secs);
+    }
+    if is_token_rejection(status, &message) {
+        return BatchReply::TokenRejected;
+    }
+    BatchReply::Refused(describe_http_failure(status, body))
+}
+
+/// Seconds from "chờ Ns" in TTC's text.
+fn parse_wait_seconds(text: &str) -> Option<u64> {
+    let caps = Regex::new(r"chờ\s+(\d+)s").unwrap().captures(text)?;
+    Some(caps[1].parse().unwrap_or(60))
+}
+
+fn is_token_rejection(status: reqwest::StatusCode, message: &str) -> bool {
+    status.as_u16() == 403
+        || status.as_u16() == 419
+        || Regex::new(r"(?i)csrf|nonce|token").unwrap().is_match(message)
+}
+
 // ─── Upload failure helpers ───────────────────────────────
 
 /// Human-readable chapter range for a batch, e.g. "Chương 1–100" or "Chương 7".
@@ -532,10 +583,16 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 /// Pull `message` out of a TTC JSON error body, if the body is JSON.
 fn extract_server_message(body: &str) -> Option<String> {
-    serde_json::from_str::<UploadChapterResponse>(body)
-        .ok()
-        .and_then(|r| r.message)
-        .filter(|m| !m.trim().is_empty())
+    extract_message_field(body).filter(|m| !m.trim().is_empty())
+}
+
+/// The `message` string of a JSON object body, whatever other fields it has.
+fn extract_message_field(body: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()?
+        .get("message")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Describe a non-2xx response: prefer TTC's JSON `message`, otherwise the
@@ -614,6 +671,70 @@ mod upload_failure_tests {
     fn truncate_counts_chars_not_bytes() {
         assert_eq!(truncate_chars("đĩ chương", 3), "đĩ …");
         assert_eq!(truncate_chars("ok", 10), "ok");
+    }
+
+    fn reply(code: u16, body: &str) -> BatchReply {
+        read_batch_reply(reqwest::StatusCode::from_u16(code).unwrap(), body)
+    }
+
+    #[test]
+    fn reply_posted_with_new_nonce() {
+        assert_eq!(
+            reply(200, r#"{"success":true,"newNonce":"n2"}"#),
+            BatchReply::Posted { nonce: Some("n2".into()) }
+        );
+    }
+
+    #[test]
+    fn reply_non_json_2xx_counts_as_posted() {
+        assert_eq!(reply(200, "<html>"), BatchReply::Posted { nonce: None });
+    }
+
+    #[test]
+    fn reply_wait_from_json_message() {
+        assert_eq!(
+            reply(200, r#"{"success":false,"message":"Vui lòng chờ 45s"}"#),
+            BatchReply::Wait(45)
+        );
+    }
+
+    #[test]
+    fn reply_wait_from_429_body() {
+        assert_eq!(reply(429, "Đăng quá nhanh, chờ 30s"), BatchReply::Wait(30));
+    }
+
+    #[test]
+    fn reply_token_rejections() {
+        assert_eq!(
+            reply(200, r#"{"success":false,"message":"Upload nonce không hợp lệ"}"#),
+            BatchReply::TokenRejected
+        );
+        assert_eq!(reply(403, "<html>"), BatchReply::TokenRejected);
+        assert_eq!(reply(419, ""), BatchReply::TokenRejected);
+        assert_eq!(
+            reply(400, r#"{"message":"CSRF token sai"}"#),
+            BatchReply::TokenRejected
+        );
+    }
+
+    #[test]
+    fn reply_refused() {
+        assert_eq!(
+            reply(200, r#"{"success":false,"message":"Chương trùng"}"#),
+            BatchReply::Refused("Chương trùng".into())
+        );
+        assert_eq!(
+            reply(500, "<html>"),
+            BatchReply::Refused("HTTP 500 Internal Server Error".into())
+        );
+    }
+
+    #[test]
+    fn reply_wait_wins_over_token_words() {
+        assert_eq!(
+            reply(200, r#"{"success":false,"message":"token: chờ 5s"}"#),
+            BatchReply::Wait(5)
+        );
     }
 }
 
