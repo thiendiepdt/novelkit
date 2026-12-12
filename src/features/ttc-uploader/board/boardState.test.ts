@@ -26,6 +26,8 @@ const SERVER: StorySettings = {
   unlockTimer: '',
   initialBatch: 100,
   perTurn: 1,
+  turnGapMinutes: 725,
+  postWindows: '',
 };
 
 const story = (patch: Partial<StoryView> = {}, settings: Partial<StorySettings> = {}): StoryView => ({
@@ -44,6 +46,7 @@ const story = (patch: Partial<StoryView> = {}, settings: Partial<StorySettings> 
   partsStale: false,
   lastError: null,
   failCount: 0,
+  crowded: false,
   ...patch,
   settings: { ...SERVER, ...settings },
 });
@@ -54,6 +57,7 @@ const account = (patch: Partial<AccountView> = {}): AccountView => ({
   status: 'ok',
   loggedInAt: 1000,
   expiresAt: 2000,
+  storyGapMinutes: 5,
   ...patch,
 });
 
@@ -197,6 +201,16 @@ describe('loadBoardState', () => {
       expect(loadBoardState(raw)).toEqual(EMPTY);
     },
   );
+
+  it('gives the stories and accounts of before the schedule its defaults', () => {
+    // `undefined` is left out of the JSON.
+    const settings = { ...story().settings, turnGapMinutes: undefined, postWindows: undefined };
+    const raw = JSON.stringify({
+      stories: [{ ...story(), crowded: undefined, settings }],
+      accounts: [{ ...account(), storyGapMinutes: undefined }],
+    });
+    expect(loadBoardState(raw)).toEqual({ ...EMPTY, stories: [story()], accounts: [account()] });
+  });
 
   it('drops only the entries it cannot use', () => {
     const raw = JSON.stringify({

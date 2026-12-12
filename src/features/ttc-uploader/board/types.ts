@@ -20,6 +20,10 @@ export interface StorySettings {
   unlockTimer: UnlockTimer;
   initialBatch: number;
   perTurn: number;
+  /** Two turns are at least this far apart. */
+  turnGapMinutes: number;
+  /** Hours in which turns are posted (Vietnam time), `"07:00-10:00,19:00-22:00"`; `''` is the whole day. See `schedule.ts`. */
+  postWindows: string;
 }
 
 /** The caller (GET /api/me). */
@@ -37,6 +41,8 @@ export interface AccountView {
   status: 'ok' | 'needs_login';
   loggedInAt: number;
   expiresAt: number;
+  /** Two stories of this account are posted at least this far apart (0: at once). */
+  storyGapMinutes: number;
 }
 
 export type StoryStatus = 'running' | 'paused' | 'error' | 'caught_up';
@@ -50,7 +56,10 @@ export interface StoryView {
   accountStatus: AccountView['status'];
   status: StoryStatus;
   settings: StorySettings;
+  /** The next turn, after the hours of the story and the stories of the account that go before it. */
   nextTurnAt: number | null;
+  /** Too many stories: those before it push its turn out of these hours, to the next ones. */
+  crowded: boolean;
   lastBoardPostAt: number | null;
   ttcLastChapter: number;
   originalsOnTtc: number;

@@ -287,7 +287,7 @@ where
     F: Fn(reqwest::Method, String, Value) -> Fut,
     Fut: Future<Output = Result<Value, BoardError>>,
 {
-    let path = format!("/api/accounts/{}", urlencoding::encode(username));
+    let path = account_path(username, "");
     match call(reqwest::Method::PUT, path.clone(), body.clone()).await {
         Err(e)
             if e.status == 400
@@ -593,6 +593,10 @@ fn id_path(story_id: i64, rest: &str) -> String {
     format!("/api/stories/{}{}", story_id, rest)
 }
 
+fn account_path(username: &str, rest: &str) -> String {
+    format!("/api/accounts/{}{}", urlencoding::encode(username), rest)
+}
+
 /// Who the key belongs to (`/api/me`).
 #[tauri::command]
 pub async fn board_me(api_key: String) -> Result<Value, BoardError> {
@@ -650,6 +654,24 @@ pub async fn board_sync_account(
         },
         &username,
         body,
+    )
+    .await
+}
+
+/// Minutes between the posts of two stories of one TTC account.
+#[tauri::command]
+pub async fn board_set_story_gap(
+    api_key: String,
+    username: String,
+    story_gap_minutes: u32,
+) -> Result<Value, BoardError> {
+    let key = resolve_key(&api_key)?;
+    let body = serde_json::json!({ "storyGapMinutes": story_gap_minutes });
+    call(
+        reqwest::Method::PUT,
+        &account_path(&username, "/settings"),
+        &key,
+        Some(&body),
     )
     .await
 }
@@ -1058,6 +1080,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(BoardError::new(0, "network", "x")).unwrap(),
             json!({"status":0,"code":"network","message":"x"})
+        );
+    }
+
+    #[test]
+    fn an_account_name_cannot_change_the_path() {
+        assert_eq!(
+            account_path("a/b c?", "/settings"),
+            "/api/accounts/a%2Fb%20c%3F/settings"
         );
     }
 

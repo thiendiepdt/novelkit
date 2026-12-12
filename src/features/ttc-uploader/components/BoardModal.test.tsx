@@ -13,8 +13,8 @@ vi.mock('@/shared/utils/openExternal', () => ({ openExternal: (url: string) => o
 const HOUR = 3600_000;
 const story = (bookId: number, patch: Partial<StoryView> = {}): StoryView => ({
   id: bookId + 100, title: `Truyện ${bookId}`, ttcBookId: bookId, account: 'me', accountStatus: 'ok', status: 'running',
-  settings: { initialBatch: 0, perTurn: 1 } as StorySettings, nextTurnAt: Date.now() + HOUR, lastBoardPostAt: null, ttcLastChapter: 0,
-  originalsOnTtc: 10, originalsTotal: 40, partsTotal: 0, partsStale: false, lastError: null, failCount: 0, ...patch,
+  settings: { initialBatch: 0, perTurn: 1, turnGapMinutes: 725, postWindows: '' } as StorySettings, nextTurnAt: Date.now() + HOUR, lastBoardPostAt: null, ttcLastChapter: 0,
+  originalsOnTtc: 10, originalsTotal: 40, partsTotal: 0, partsStale: false, lastError: null, failCount: 0, crowded: false, ...patch,
 });
 const entry = (id: number, patch: Partial<HistoryEntry> = {}): HistoryEntry => ({
   id, storyId: 107, storyTitle: 'Truyện 7', at: Date.UTC(2026, 11, 12, 13, 15), kind: 'turn', from: 53, to: 54, ok: true, message: null, ...patch,
@@ -25,6 +25,7 @@ const engine = {
   pause: vi.fn<BoardEngine['pause']>(async () => {}),
   resume: vi.fn<BoardEngine['resume']>(async () => {}),
   history: vi.fn<BoardEngine['history']>(async () => []),
+  setStoryGap: vi.fn<BoardEngine['setStoryGap']>(async () => {}),
 };
 
 function show(patch: Partial<BoardSnapshot> = {}) {
@@ -139,12 +140,48 @@ describe('BoardModal', () => {
     expect(rows()).toEqual([
       '20:15 12/12Truyện 7Ghi đè: chương 5 · lỗi: TTC trả HTTP 500',
       '20:15 12/12Truyện 7Đợt đầu: chương 1–50 · Mới đăng tới chương 50',
-      '20:15 12/12Truyện 7Lượt 12 giờ: chương 53–54',
+      '20:15 12/12Truyện 7Lượt đăng: chương 53–54',
     ]);
     update({ refreshedAt: 2 });
     expect(await screen.findByText('Server chưa đăng lần nào.')).toBeTruthy();
     engine.history.mockRejectedValueOnce(new Error('Hết giờ'));
     update({ refreshedAt: 3 });
     expect((await screen.findByRole('alert')).textContent).toBe('Hết giờ');
+  });
+});
+
+describe('BoardModal: minutes between the stories of an account', () => {
+  const account = (username: string, storyGapMinutes = 5) => ({ username, displayName: username, status: 'ok' as const, loggedInAt: 0, expiresAt: 0, storyGapMinutes });
+  const box = (username: string) => screen.queryByLabelText<HTMLInputElement>(`Các truyện của @${username} cách nhau (phút)`);
+
+  it('is there for each account with a story, and is saved on demand only', async () => {
+    const { update } = show({ stories: [story(7)], accounts: [account('me'), account('khác')] });
+    expect(box('khác')).toBeNull();
+    fireEvent.change(box('me')!, { target: { value: '12' } });
+    expect(engine.setStoryGap).not.toHaveBeenCalled();
+    fireEvent.click(button('Lưu'));
+    await waitFor(() => expect(engine.setStoryGap.mock.calls).toEqual([['me', 12]]));
+    update({ stories: [story(7)], accounts: [account('me', 12)] });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Lưu' })).toBeNull());
+    expect(box('me')!.value).toBe('12');
+  });
+
+  it('says why it was not saved and keeps what was typed', async () => {
+    engine.setStoryGap.mockRejectedValueOnce(new Error('Server đang bận'));
+    show({ stories: [story(7)], accounts: [account('me')] });
+    fireEvent.change(box('me')!, { target: { value: '30' } });
+    fireEvent.click(button('Lưu'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Server đang bận'));
+    expect(box('me')!.value).toBe('30');
+  });
+
+  it('warns about the stories that have no room in their hours', () => {
+    show({ stories: [story(7, { crowded: true }), story(8, { crowded: true }), story(9)], accounts: [account('me')] });
+    expect(screen.getByText(/^2 truyện không đủ chỗ trong khung giờ/)).toBeTruthy();
+  });
+
+  it('is not offered while the server takes no commands', () => {
+    show({ configured: false, stories: [story(7)], accounts: [account('me')] });
+    expect(box('me')).toBeNull();
   });
 });

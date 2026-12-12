@@ -6,7 +6,9 @@ import { useBoard, useOpenStoryRefresh } from '../board';
 import type { BoardEngine } from '../board/boardEngine';
 import { describeBoardError } from '../board/client';
 import { boardStatus, clockText, describeStory, historyText, isPosting, storyPage } from '../board/format';
-import type { HistoryEntry, StoryView } from '../board/types';
+import { STORY_GAP_MAX_MINUTES } from '../board/schedule';
+import type { AccountView, HistoryEntry, StoryView } from '../board/types';
+import { CountInput } from './CountInput';
 import { StoryProgressBar } from './StoryProgressBar';
 
 interface BoardModalProps {
@@ -95,7 +97,7 @@ export function BoardModal({ account, onClose, onOpenBook }: BoardModalProps) {
         <div className="px-5 pt-4 pb-3 flex flex-col gap-3 text-sm text-text-secondary">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="text-xs flex-1 min-w-64">
-              Server tự đăng mỗi 12 giờ một lượt cho từng truyện, kể cả khi tắt máy. Đưa truyện lên trong{' '}
+              Server tự đăng từng truyện theo lịch của nó, kể cả khi tắt máy. Đưa truyện lên và chỉnh lịch trong{' '}
               <strong className="text-text-primary">Quản lý chương</strong> → Cách đăng.
             </p>
             {usable && (
@@ -149,6 +151,18 @@ export function BoardModal({ account, onClose, onOpenBook }: BoardModalProps) {
               <StoryProgressBar posted={done} total={total} />
             </div>
           )}
+
+          {usable &&
+            snapshot.accounts
+              .filter((a) => stories.some((s) => s.account === a.username))
+              .map((a) => (
+                <StoryGap
+                  key={a.username}
+                  engine={engine}
+                  account={a}
+                  crowded={stories.filter((s) => s.account === a.username && s.crowded).length}
+                />
+              ))}
 
           {/* Tabs */}
           <div className="flex items-center gap-2 border-b border-border-main -mb-3">
@@ -263,6 +277,58 @@ export function BoardModal({ account, onClose, onOpenBook }: BoardModalProps) {
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** "Các truyện của @abc cách nhau [5] phút": so that they do not come on the update board together. */
+function StoryGap({ engine, account, crowded }: { engine: BoardEngine; account: AccountView; crowded: number }) {
+  const { username, storyGapMinutes } = account;
+  const [edit, setEdit] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const minutes = edit ?? storyGapMinutes;
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await engine.setStoryGap(username, minutes);
+      setEdit(null);
+    } catch (e) {
+      setError(describeBoardError(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <span>
+        Các truyện của <span className="text-text-primary">@{username}</span> cách nhau
+      </span>
+      <CountInput
+        label={`Các truyện của @${username} cách nhau (phút)`}
+        value={minutes}
+        min={0}
+        max={STORY_GAP_MAX_MINUTES}
+        disabled={saving}
+        onChange={setEdit}
+      />
+      <span>phút</span>
+      {minutes !== storyGapMinutes && (
+        <button type="button" disabled={saving} onClick={() => void save()} className={`${SMALL} font-bold bg-gold text-bg-primary hover:bg-gold/90`}>
+          Lưu
+        </button>
+      )}
+      {crowded > 0 && (
+        <span className="text-gold">{crowded} truyện không đủ chỗ trong khung giờ, phải chờ khung sau: nới khung giờ hoặc giảm số phút này.</span>
+      )}
+      {error && (
+        <span role="alert" className="text-crimson break-words">
+          {error}
+        </span>
+      )}
     </div>
   );
 }

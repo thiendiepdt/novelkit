@@ -6,17 +6,18 @@ import { Tooltip } from '@/shared/components';
 import { notifyUser } from '@/shared/utils/notify';
 import { openExternal } from '@/shared/utils/openExternal';
 import { useBoard } from '../board';
-import { SPLIT_FIELDS, diffSettings, sharedFromApp } from '../board/boardState';
+import { DEFAULT_PACE, SPLIT_FIELDS, diffSettings, pickSettings, sharedFromApp, type Pace } from '../board/boardState';
 import { describeBoardError } from '../board/client';
 import type { FolderCheck } from '../board/folderCheck';
-import { boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from '../board/format';
-import type { StorySettings } from '../board/types';
+import { CROWDED_TEXT, boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from '../board/format';
+import { checkedWindows } from '../board/schedule';
 import type { TtcStory } from '../types';
+import { CountInput } from './CountInput';
+import { ScheduleInputs } from './ScheduleInputs';
 import { StoryProgressBar } from './StoryProgressBar';
 
-/** First batch and chapters per turn, in original chapters: settings that only the server has. */
-type Pace = Pick<StorySettings, 'initialBatch' | 'perTurn'>;
-const DEFAULT_PACE: Pace = { initialBatch: 100, perTurn: 1 };
+const PACE_FIELDS = ['initialBatch', 'perTurn', 'turnGapMinutes', 'postWindows'] as const;
+const BAD_WINDOWS = 'Khung giờ: nhập đủ giờ, mỗi khung dài ít nhất 30 phút';
 
 /** Said of a command that waits for those of other stories: the engine has no step to show for it. */
 const QUEUED = 'Thao tác trước đó đang đợi tới lượt';
@@ -38,58 +39,6 @@ const BUTTON =
 const GOLD = `${BUTTON} font-bold bg-gold text-bg-primary hover:bg-gold/90`;
 const PLAIN = `${BUTTON} font-medium bg-bg-hover border border-border-main text-text-primary hover:border-gold/50`;
 const DANGER = `${BUTTON} font-medium bg-crimson/10 text-crimson hover:bg-crimson/20`;
-
-/**
- * A whole number between `min` and `max`. `onChange` gets only such numbers, as they are typed;
- * anything else stays in the box until it is left, and then becomes the nearest one.
- */
-function CountInput({
-  label,
-  value,
-  min,
-  max,
-  disabled,
-  describedBy,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  disabled: boolean;
-  /** Id of the text that says why it is disabled. */
-  describedBy?: string;
-  onChange: (value: number) => void;
-}) {
-  /** What is typed, while it cannot be used. */
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <input
-      type="number"
-      min={min}
-      max={max}
-      aria-label={label}
-      aria-describedby={describedBy}
-      disabled={disabled}
-      value={draft ?? String(value)}
-      onChange={(e) => {
-        const typed = e.target.value;
-        const count = Number(typed);
-        const usable = typed !== '' && Number.isInteger(count) && count >= min && count <= max;
-        setDraft(usable ? null : typed);
-        if (usable) onChange(count);
-      }}
-      onBlur={() => {
-        if (draft) onChange(Math.min(max, Math.max(min, Math.round(Number(draft)))));
-        setDraft(null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') e.currentTarget.blur();
-      }}
-      className="w-16 px-1.5 py-1 bg-bg-hover border border-border-main rounded text-xs text-text-primary text-center disabled:opacity-50"
-    />
-  );
-}
 
 /** Says what an action would destroy; nothing is done before `onConfirm`. */
 function Ask({
@@ -186,7 +135,10 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     setQuestion(null);
   }
 
-  const pace: Pace = { ...DEFAULT_PACE, ...(story && { initialBatch: story.settings.initialBatch, perTurn: story.settings.perTurn }), ...paceEdits };
+  const edited: Pace = { ...DEFAULT_PACE, ...(story && pickSettings(story.settings, PACE_FIELDS)), ...paceEdits };
+  /** Null while the hours cannot be used as they are typed. */
+  const windows = checkedWindows(edited.postWindows);
+  const pace: Pace = { ...edited, postWindows: windows ?? edited.postWindows };
   const changes = story ? diffSettings(story.settings, { ...sharedFromApp(settings), ...pace }) : {};
   const unsaved = Object.keys(changes).length > 0;
   /**
@@ -210,13 +162,17 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
 
   const publishBlock = story
     ? unsaved
-      ? 'Lưu hoặc hoàn tác cài đặt trước rồi mới đẩy chương mới được'
+      ? windows === null
+        ? BAD_WINDOWS
+        : 'Lưu hoặc hoàn tác cài đặt trước rồi mới đẩy chương mới được'
       : null
     : uploadBusy
       ? 'Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước'
       : !account
         ? 'Chưa rõ tên tài khoản TTC của truyện: đăng nhập lại TTC trước'
-        : null;
+        : windows === null
+          ? BAD_WINDOWS
+          : null;
 
   // Ids of the texts that say why a button is disabled: its tooltip cannot be reached without a mouse.
   const stepId = `${id}-step`;
@@ -290,7 +246,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     setMessage(null);
   };
 
-  const paceInput = (field: keyof Pace, text: string, min: number, max: number, tooltip: string) => (
+  const paceInput = (field: 'initialBatch' | 'perTurn', text: string, min: number, max: number, tooltip: string) => (
     <div className="flex items-center gap-1.5">
       <span className="text-[11px] text-text-dim whitespace-nowrap">{text}</span>
       <Tooltip content={tooltip} side="top">
@@ -305,15 +261,26 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
         />
       </Tooltip>
       {!story && (
-        <span className="text-[10px] text-text-dim whitespace-nowrap">{field === 'perTurn' ? 'chương gốc / 12 giờ' : 'chương gốc'}</span>
+        <span className="text-[10px] text-text-dim whitespace-nowrap">chương gốc</span>
       )}
     </div>
   );
   const paceInputs = (
     <>
       {paceInput('initialBatch', 'Đợt đầu', 0, 100_000, 'Số chương gốc (chưa chia) đăng ngay một lượt lúc đầu')}
-      {paceInput('perTurn', 'Mỗi lượt', 1, 20, 'Số chương gốc (chưa chia) đăng mỗi lượt, 12 giờ một lượt')}
+      {paceInput('perTurn', 'Mỗi lượt', 1, 20, 'Số chương gốc (chưa chia) đăng mỗi lượt')}
     </>
+  );
+  const scheduleInputs = (
+    <ScheduleInputs
+      turnGapMinutes={edited.turnGapMinutes}
+      postWindows={edited.postWindows}
+      lastPostAt={story?.lastBoardPostAt ?? null}
+      now={now}
+      disabled={busy || !usable}
+      describedBy={why}
+      onChange={(edit) => setPaceEdits((edits) => ({ ...edits, ...edit }))}
+    />
   );
 
   return (
@@ -357,6 +324,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
               </button>
             </Tooltip>
           </div>
+          <div className="basis-full">{scheduleInputs}</div>
         </div>
       )}
 
@@ -366,6 +334,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
             <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${status.className}`}>{status.text}</span>
             <span className="text-[11px] text-text-dim whitespace-nowrap">
               Lượt kế <span className="text-text-primary tabular-nums">{nextTurnText(story, now)}</span>
+              {story.crowded && <span className="text-gold"> · {CROWDED_TEXT}</span>}
             </span>
             {paceInputs}
             {usable && (
@@ -415,6 +384,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
             )}
           </div>
 
+          {scheduleInputs}
+
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <StoryProgressBar posted={story.originalsOnTtc} total={story.originalsTotal} className="flex-1 max-w-md" />
             <span className="text-[11px] text-text-secondary whitespace-nowrap">
@@ -445,8 +416,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !usable}
-                  aria-describedby={why}
+                  disabled={busy || !usable || windows === null}
+                  aria-describedby={why ?? (windows === null ? blockId : undefined)}
                   onClick={() => (recuts ? setQuestion({ kind: 'save' }) : void save())}
                   className={GOLD}
                 >

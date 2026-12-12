@@ -1,7 +1,8 @@
 import type { AppSettings, SplitterSettings, TtcUploaderSettings } from '@/features/settings/types';
+import { BOARD_GAP_MINUTES, STORY_GAP_DEFAULT_MINUTES } from './schedule';
 import type { AccountView, StorySettings, StoryView } from './types';
 
-/** Settings both the server and this app have. The pace (initialBatch, perTurn) is only the server's. */
+/** Settings both the server and this app have. The pace is only the server's. */
 export const SHARED_FIELDS = [
   'enableSplit',
   'maxWords',
@@ -17,6 +18,10 @@ export const SHARED_FIELDS = [
 
 /** The ones that decide how chapters are cut. */
 export const SPLIT_FIELDS = ['enableSplit', 'maxWords', 'minWords', 'roundUp', 'splitFromChapter', 'skipChapters'] as const;
+
+/** When and how many chapters the server posts. */
+export type Pace = Pick<StorySettings, 'initialBatch' | 'perTurn' | 'turnGapMinutes' | 'postWindows'>;
+export const DEFAULT_PACE: Pace = { initialBatch: 100, perTurn: 1, turnGapMinutes: BOARD_GAP_MINUTES, postWindows: '' };
 
 export type SharedSettings = Pick<StorySettings, (typeof SHARED_FIELDS)[number]>;
 export type SplitSettings = Pick<StorySettings, (typeof SPLIT_FIELDS)[number]>;
@@ -154,6 +159,15 @@ const isStory = (v: unknown): v is StoryView =>
   isObject(v) && typeof v.id === 'number' && typeof v.ttcBookId === 'number' && isObject(v.settings);
 const isAccount = (v: unknown): v is AccountView => isObject(v) && typeof v.username === 'string';
 
+// What was saved by a version of the app, or comes from one of the server, that knew no schedule
+// yet. The others stay the same objects.
+export const completeStory = (story: StoryView): StoryView =>
+  story.crowded !== undefined && story.settings.postWindows !== undefined && story.settings.turnGapMinutes !== undefined
+    ? story
+    : { ...story, settings: { ...DEFAULT_PACE, ...story.settings }, crowded: story.crowded ?? false };
+export const completeAccount = (account: AccountView): AccountView =>
+  account.storyGapMinutes !== undefined ? account : { ...account, storyGapMinutes: STORY_GAP_DEFAULT_MINUTES };
+
 /** Unreadable → empty; entries that cannot be used are dropped, the others stay (they lock their story). */
 export function loadBoardState(raw: string | null): BoardState {
   let value: unknown = null;
@@ -164,8 +178,8 @@ export function loadBoardState(raw: string | null): BoardState {
   }
   const saved = isObject(value) ? value : {};
   return {
-    stories: listOf(saved.stories).filter(isStory),
-    accounts: listOf(saved.accounts).filter(isAccount),
+    stories: listOf(saved.stories).filter(isStory).map(completeStory),
+    accounts: listOf(saved.accounts).filter(isAccount).map(completeAccount),
     pushed: Object.fromEntries(
       Object.entries(isObject(saved.pushed) ? saved.pushed : {}).filter(
         (entry): entry is [string, string] => typeof entry[1] === 'string',

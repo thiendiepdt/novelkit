@@ -33,6 +33,8 @@ const SERVER: StorySettings = {
   unlockTimer: '',
   initialBatch: 100,
   perTurn: 1,
+  turnGapMinutes: 725,
+  postWindows: '',
 };
 
 const story = (patch: Partial<StoryView> = {}, settings: Partial<StorySettings> = {}): StoryView => ({
@@ -51,6 +53,7 @@ const story = (patch: Partial<StoryView> = {}, settings: Partial<StorySettings> 
   partsStale: false,
   lastError: null,
   failCount: 0,
+  crowded: false,
   ...patch,
   settings: { ...SERVER, ...settings },
 });
@@ -172,8 +175,10 @@ function open({ story: listed, lock = null, snapshot: patch, account = 'me', upl
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
-const buttons = () => screen.queryAllByRole<HTMLButtonElement>('button').map((b) => b.textContent!.trim());
-const enabled = () => screen.queryAllByRole<HTMLButtonElement>('button').filter((b) => !b.disabled).map((b) => b.textContent!.trim());
+/** The commands: not the one that only adds hours to the form. */
+const commands = () => screen.queryAllByRole<HTMLButtonElement>('button').filter((b) => b.textContent !== ' Thêm khung giờ');
+const buttons = () => commands().map((b) => b.textContent!.trim());
+const enabled = () => commands().filter((b) => !b.disabled).map((b) => b.textContent!.trim());
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 const press = async (name: string) => {
   fireEvent.click(button(name));
@@ -242,7 +247,7 @@ describe('BoardBookControls: a story that is not on the server', () => {
     await press('Đưa lên server');
     expect(world.check.mock.calls).toEqual([[7, 'me']]);
     expect(world.launch.mock.calls).toEqual([
-      [{ bookId: 7, title: 'Truyện A', account: 'me', initialBatch: 100, perTurn: 1, digest: 'đồng ý' }],
+      [{ bookId: 7, title: 'Truyện A', account: 'me', initialBatch: 100, perTurn: 1, turnGapMinutes: 725, postWindows: '', digest: 'đồng ý' }],
     ]);
     expect(world.called()).toEqual(['check', 'launch']);
   });
@@ -581,6 +586,90 @@ describe('BoardBookControls: a story on the server', () => {
   });
 });
 
+describe('BoardBookControls: schedule', () => {
+  const box = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+  const put = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
+  const BAD = 'Khung giờ: nhập đủ giờ, mỗi khung dài ít nhất 30 phút';
+
+  it('launches with the hours and the gap, in the order of the day', async () => {
+    const world = open();
+    expect(says('Cả ngày')).toBe(true);
+    await press('Thêm khung giờ');
+    await press('Thêm khung giờ');
+    put('Cách nhau (giờ)', '24');
+    put('Cách nhau (phút)', '0');
+    await press('Đưa lên server');
+    expect(world.launch.mock.calls[0][0]).toMatchObject({ turnGapMinutes: 1440, postWindows: '07:00-10:00,19:00-22:00' });
+  });
+
+  it('lists the edits and saves them', async () => {
+    const world = open({ story: story() });
+    expect([box('Cách nhau (giờ)').value, box('Cách nhau (phút)').value]).toEqual(['12', '5']);
+    put('Cách nhau (giờ)', '3');
+    await press('Thêm khung giờ');
+    expect(unsaved()).toBe('Chưa lưu: Cách nhau 12 giờ 5 phút → 3 giờ 5 phút · Khung giờ cả ngày → 19:00–22:00');
+    await press('Lưu lên server');
+    expect(world.saveSettings.mock.calls).toEqual([[7, { initialBatch: 100, perTurn: 1, turnGapMinutes: 185, postWindows: '19:00-22:00' }]]);
+  });
+
+  it('is not changed by hours given in another order', async () => {
+    open({ story: story({}, { postWindows: '07:00-10:00,19:00-22:00' }) });
+    put('Khung 1, từ', '19:00');
+    put('Khung 1, đến', '22:00');
+    put('Khung 2, từ', '07:00');
+    put('Khung 2, đến', '10:00');
+    expect(unsaved()).toBeNull();
+  });
+
+  it('says what is wrong with the hours, and sends nothing meanwhile', async () => {
+    const world = open({ story: story({}, { postWindows: '19:00-22:00' }) });
+    put('Khung 1, đến', '');
+    expect(button('Lưu lên server').disabled).toBe(true);
+    expect(reason('Lưu lên server')).toBe(BAD);
+    expect(button('Đẩy chương mới').disabled).toBe(true);
+    put('Khung 1, đến', '19:20');
+    expect(button('Lưu lên server').disabled).toBe(true);
+    await press('Bỏ khung 1');
+    expect(says('Cả ngày')).toBe(true);
+    expect(button('Lưu lên server').disabled).toBe(false);
+    expect(world.called()).toEqual([]);
+  });
+
+  it('cannot launch with such hours either', async () => {
+    open();
+    await press('Thêm khung giờ');
+    put('Khung 1, từ', '');
+    expect(button('Đưa lên server').disabled).toBe(true);
+    expect(reason('Đưa lên server')).toBe(BAD);
+  });
+
+  it('shows the next turns as they are edited, from the last post on', () => {
+    open({ story: story({ lastBoardPostAt: Date.UTC(2099, 0, 1, 0, 0) }) });
+    expect(says('19:05 01/01 · 07:10 02/01 · 19:15 02/01')).toBe(true);
+    put('Cách nhau (giờ)', '24');
+    put('Cách nhau (phút)', '0');
+    expect(says('07:00 02/01 · 07:00 03/01 · 07:00 04/01')).toBe(true);
+  });
+
+  it('says that a shorter gap does not mean more time on the board', () => {
+    open({ story: story() });
+    expect(says(/không nổi bảng nhiều hơn/)).toBe(false);
+    put('Cách nhau (phút)', '4');
+    expect(says(/không nổi bảng nhiều hơn/)).toBe(true);
+  });
+
+  it('never goes under 5 minutes', () => {
+    open({ story: story({}, { turnGapMinutes: 60 }) });
+    put('Cách nhau (giờ)', '0');
+    expect([box('Cách nhau (giờ)').value, box('Cách nhau (phút)').value]).toEqual(['0', '5']);
+  });
+
+  it('tells when its hours have no room for it', () => {
+    open({ story: story({ crowded: true }) });
+    expect(says(/khung giờ này không đủ chỗ, chờ khung sau/)).toBe(true);
+  });
+});
+
 describe('BoardBookControls: settings that are not saved', () => {
   it('lists what differs and sends nothing by itself', () => {
     const world = open({ story: story() });
@@ -624,7 +713,7 @@ describe('BoardBookControls: settings that are not saved', () => {
     edit({}, { chapterPrice: 90 });
     type('Mỗi lượt', '2');
     await press('Lưu lên server');
-    expect(world.saveSettings.mock.calls).toEqual([[7, { initialBatch: 100, perTurn: 2 }]]);
+    expect(world.saveSettings.mock.calls).toEqual([[7, { initialBatch: 100, perTurn: 2, turnGapMinutes: 725, postWindows: '' }]]);
     expect(unsaved()).toBeNull();
     // The pace is the server's again: a change made on the web is no edit of this machine.
     world.show({ stories: [story({}, { chapterPrice: 90, perTurn: 4 })] });

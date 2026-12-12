@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { TtcChapter } from '../types';
 import { compareChapters } from '../utils/syncCompare';
-import { boardStatus, comparisonText, describeChanges, describeStory, nextTurnText, pushedText, riskTexts, storyPage } from './format';
+import { boardStatus, comparisonText, describeChanges, describeStory, gapText, nextTurnText, pushedText, riskTexts, storyPage } from './format';
 import type { StorySettings, StoryView } from './types';
 
 const SETTINGS: StorySettings = {
@@ -17,6 +17,8 @@ const SETTINGS: StorySettings = {
   unlockTimer: '',
   initialBatch: 100,
   perTurn: 1,
+  turnGapMinutes: 725,
+  postWindows: '',
 };
 
 const story = (patch: Partial<StoryView> = {}): StoryView => ({
@@ -36,6 +38,7 @@ const story = (patch: Partial<StoryView> = {}): StoryView => ({
   partsStale: false,
   lastError: null,
   failCount: 0,
+  crowded: false,
   ...patch,
 });
 
@@ -120,6 +123,11 @@ describe('describeStory', () => {
     ['one turn left', at(9, 10), 'Còn 1 chương gốc · khoảng 12 giờ nữa là hết · lượt kế: 20:15 12/12'],
     ['many turns', at(10, 40), 'Còn 30 chương gốc · khoảng 15 ngày nữa là hết · lượt kế: 20:15 12/12'],
     ['several chapters per turn, the last turn not full', at(10, 40, { perTurn: 4 }), 'Còn 30 chương gốc · khoảng 4 ngày nữa là hết · lượt kế: 20:15 12/12'],
+    ['every 3 hours', at(10, 14, { turnGapMinutes: 180 }), 'Còn 4 chương gốc · khoảng 12 giờ nữa là hết · lượt kế: 20:15 12/12'],
+    ['every 5 minutes', at(9, 10, { turnGapMinutes: 5 }), 'Còn 1 chương gốc · khoảng 5 phút nữa là hết · lượt kế: 20:15 12/12'],
+    ['once a day, for its hours', at(10, 40, { postWindows: '19:00-22:00' }), 'Còn 30 chương gốc · khoảng 30 ngày nữa là hết · lượt kế: 20:15 12/12'],
+    ['more turns than are looked at', at(0, 2000, { postWindows: '07:00-10:00,19:00-22:00' }), 'Còn 2000 chương gốc · khoảng 1019 ngày nữa là hết · lượt kế: 20:15 12/12'],
+    ['pushed to its next hours', at(9, 10, {}, { crowded: true }), 'Còn 1 chương gốc · khoảng 12 giờ nữa là hết · lượt kế: 20:15 12/12 · khung giờ này không đủ chỗ, chờ khung sau'],
     ['in the first batch', at(20, 300, { initialBatch: 100 }), 'Đang đăng đợt đầu 100 chương gốc'],
     ['a first batch larger than the story', at(5, 30, { initialBatch: 100 }), 'Đang đăng đợt đầu 30 chương gốc'],
     ['after the first batch', at(100, 102, { initialBatch: 100 }, { nextTurnAt: null }), 'Còn 2 chương gốc · khoảng 1 ngày nữa là hết'],
@@ -141,6 +149,13 @@ describe('storyPage', () => {
 describe('describeChanges', () => {
   it('names each field as the toolbar does, old value first', () => {
     expect(describeChanges(SETTINGS, { maxWords: 1500, perTurn: 2 })).toBe('Max 1700 → 1500 · Mỗi lượt 1 → 2');
+  });
+
+  it('tells the schedule in hours', () => {
+    expect(describeChanges(SETTINGS, { turnGapMinutes: 180, postWindows: '07:00-10:00,19:00-22:00' })).toBe(
+      'Cách nhau 12 giờ 5 phút → 3 giờ · Khung giờ cả ngày → 07:00–10:00, 19:00–22:00',
+    );
+    expect([5, 60, 65].map(gapText)).toEqual(['5 phút', '1 giờ', '1 giờ 5 phút']);
   });
 
   it('puts values that are no number in words', () => {

@@ -105,7 +105,7 @@ describe('UploadToolbar', () => {
     expect(props.onUploadModeChange).toHaveBeenCalledWith('server');
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Nổi bảng qua server' }).parentElement!);
     expect((await screen.findByRole('tooltip')).textContent).toBe(
-      'Đưa truyện lên server, server tự đăng mỗi 12 giờ kể cả khi tắt máy',
+      'Đưa truyện lên server, server tự đăng dần theo lịch, kể cả khi tắt máy',
     );
   });
 

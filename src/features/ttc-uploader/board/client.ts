@@ -71,6 +71,9 @@ export const boardClient = {
   /** The latest posts of all the stories, newest first. */
   history: (apiKey: string) => call<HistoryEntry[]>('board_history', { apiKey }),
   syncAccount: (apiKey: string, username: string) => call<AccountView>('board_sync_account', { apiKey, username }),
+  /** Minutes between the posts of two stories of one TTC account. */
+  setStoryGap: (apiKey: string, username: string, storyGapMinutes: number) =>
+    call<AccountView>('board_set_story_gap', { apiKey, username, storyGapMinutes }),
   createStory: (apiKey: string, input: CreateStoryInput) => call<StoryView>('board_create_story', { apiKey, input }),
   /** Fields left out keep their value on the server. */
   updateSettings: (apiKey: string, storyId: number, settings: Partial<StorySettings>) =>
@@ -98,6 +101,8 @@ export const FIELD_LABELS: Record<keyof StorySettings, string> = {
   unlockTimer: 'Mở khóa',
   initialBatch: 'Đợt đầu',
   perTurn: 'Mỗi lượt',
+  turnGapMinutes: 'Cách nhau',
+  postWindows: 'Khung giờ',
 };
 
 /** A failure in words the user can act on. */

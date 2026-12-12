@@ -24,6 +24,8 @@ const SERVER: StorySettings = {
   unlockTimer: '',
   initialBatch: 100,
   perTurn: 1,
+  turnGapMinutes: 725,
+  postWindows: '',
 };
 
 /** Story of TTC book `bookId`; its id on the server is another number. */
@@ -43,6 +45,7 @@ const story = (bookId: number, patch: Partial<StoryView> = {}, settings: Partial
   partsStale: false,
   lastError: null,
   failCount: 0,
+  crowded: false,
   ...patch,
   settings: { ...SERVER, ...settings },
 });
@@ -53,6 +56,7 @@ const account = (patch: Partial<AccountView> = {}): AccountView => ({
   status: 'ok',
   loggedInAt: 1000,
   expiresAt: 0,
+  storyGapMinutes: 5,
   ...patch,
 });
 
@@ -84,6 +88,8 @@ const shared = (settings: Partial<StorySettings> = {}) => {
   const all: Partial<StorySettings> = { ...SERVER, ...settings };
   delete all.initialBatch;
   delete all.perTurn;
+  delete all.turnGapMinutes;
+  delete all.postWindows;
   return all;
 };
 
@@ -159,6 +165,12 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       server.accounts = server.accounts.map((a) => (a.username === username ? answer : a));
       server.stories = server.stories.map((s) => (s.account === username ? { ...s, accountStatus: 'ok' as const } : s));
       return answer;
+    }),
+    /** The turns of its stories move with it. */
+    setStoryGap: vi.fn<BoardClient['setStoryGap']>(async (_key, username, storyGapMinutes) => {
+      server.accounts = server.accounts.map((a) => (a.username === username ? { ...a, storyGapMinutes } : a));
+      server.stories = server.stories.map((s) => ({ ...s, nextTurnAt: storyGapMinutes * 60_000 }));
+      return structuredClone(server.accounts.find((a) => a.username === username)!);
     }),
     storyParts: vi.fn<BoardClient['storyParts']>(async () => [{ index: 1, title: 'Chương 1', wordCount: 100 }]),
     history: vi.fn<BoardClient['history']>(async () => []),
@@ -236,6 +248,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       me: () => Promise.reject(new Error('not expected')),
       overview: (key) => world.overview(key),
       syncAccount: (key, username) => world.syncAccount(key, username),
+      setStoryGap: (key, username, minutes) => world.setStoryGap(key, username, minutes),
       storyParts: (key, id) => world.storyParts(key, id),
       history: (key) => world.history(key),
       createStory: (key, input) => world.createStory(key, input),
@@ -994,7 +1007,7 @@ async function confirmed(engine: BoardEngine, bookId = 7) {
 /** The digest of the folder alone, as it is remembered after a push. */
 const folderDigest = (world: ReturnType<typeof makeWorld>) => readManifest(world.files, DEFAULT_SETTINGS.ttcUploader).digest;
 
-const plan = (digest: string, bookId = 7) => ({ bookId, title: `Tên ${bookId}`, account: 'u', initialBatch: 50, perTurn: 2, digest });
+const plan = (digest: string, bookId = 7) => ({ bookId, title: `Tên ${bookId}`, account: 'u', initialBatch: 50, perTurn: 2, turnGapMinutes: 180, postWindows: '19:00-22:00', digest });
 
 /** The texts of `activity` from now on, each once in a row. */
 function followActivity(engine: BoardEngine) {
@@ -1159,7 +1172,7 @@ describe('BoardEngine.launch', () => {
     const digest = await confirmed(engine);
     await engine.launch(plan(digest));
 
-    const settings = { ...SERVER, maxWords: 1500, chapterPrice: 90, unlockTimer: '3d', initialBatch: 50, perTurn: 2 };
+    const settings = { ...SERVER, maxWords: 1500, chapterPrice: 90, unlockTimer: '3d', initialBatch: 50, perTurn: 2, turnGapMinutes: 180, postWindows: '19:00-22:00' };
     expect(world.createStory.mock.calls).toEqual([['me:secret-key', { account: 'u', ttcBookId: 7, title: 'Tên 7', settings }]]);
     expect(world.push.mock.calls).toEqual([['me:secret-key', 107, 'headings', readManifest(world.files, DEFAULT_SETTINGS.ttcUploader).originals]]);
     expect(engine.storyOf(7)).toMatchObject({ title: 'Tên 7', settings, originalsTotal: 6 });
@@ -1962,6 +1975,32 @@ describe('BoardEngine.history', () => {
     world.key = '';
     await expect(engine.history()).rejects.toMatchObject({ code: 'no_key' });
     expect(world.history).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('BoardEngine.setStoryGap', () => {
+  it('saves it, then shows the turns the server moved', async () => {
+    const world = makeWorld();
+    world.server.stories = [story(7)];
+    world.server.accounts = [account()];
+    const engine = world.start();
+    await world.fire();
+    await engine.setStoryGap('u', 12);
+    expect(world.setStoryGap.mock.calls).toEqual([['me:secret-key', 'u', 12]]);
+    expect(engine.getSnapshot().accounts[0].storyGapMinutes).toBe(12);
+    expect(engine.storyOf(7)?.nextTurnAt).toBe(12 * 60_000);
+  });
+
+  it('rejects without a key, and changes nothing when the server refuses', async () => {
+    const world = makeWorld();
+    world.server.accounts = [account()];
+    const engine = world.start();
+    await world.fire();
+    world.setStoryGap.mockRejectedValueOnce(network());
+    await expect(engine.setStoryGap('u', 12)).rejects.toMatchObject({ code: 'network' });
+    expect(engine.getSnapshot().accounts[0].storyGapMinutes).toBe(5);
+    world.key = '';
+    await expect(engine.setStoryGap('u', 12)).rejects.toMatchObject({ code: 'no_key' });
   });
 });
 

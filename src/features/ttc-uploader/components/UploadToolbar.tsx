@@ -20,7 +20,7 @@ const UPLOAD_MODE_OPTIONS: { value: UploadMode; label: string; shortLabel: strin
     value: 'server',
     label: 'Nổi bảng qua server',
     shortLabel: 'Qua server',
-    tooltip: 'Đưa truyện lên server, server tự đăng mỗi 12 giờ kể cả khi tắt máy',
+    tooltip: 'Đưa truyện lên server, server tự đăng dần theo lịch, kể cả khi tắt máy',
   },
 ];
 

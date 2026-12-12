@@ -27,6 +27,7 @@ const STORY = {
   accountStatus: 'ok',
   status: 'running',
   lastError: null,
+  crowded: false,
   settings: {
     enableSplit: false,
     maxWords: 2000,
@@ -40,6 +41,8 @@ const STORY = {
     unlockTimer: '3d',
     initialBatch: 100,
     perTurn: 1,
+    turnGapMinutes: 725,
+    postWindows: '',
   },
 };
 
@@ -109,7 +112,7 @@ describe('BoardProvider', () => {
     invoke.mockReset();
     invoke.mockImplementation(async (command) => {
       if (command === 'board_overview') {
-        const accounts = [{ username: 'u', displayName: 'U', status: 'ok', loggedInAt: 1000, expiresAt: 0 }];
+        const accounts = [{ username: 'u', displayName: 'U', status: 'ok', loggedInAt: 1000, expiresAt: 0, storyGapMinutes: 5 }];
         return { stories: [STORY], accounts };
       }
       if (command === 'ttc_list_accounts') {

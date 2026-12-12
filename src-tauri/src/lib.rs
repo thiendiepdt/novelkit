@@ -76,6 +76,7 @@ pub fn run() {
             board_server::board_story_parts,
             board_server::board_history,
             board_server::board_sync_account,
+            board_server::board_set_story_gap,
             board_server::board_create_story,
             board_server::board_update_settings,
             board_server::board_story_action,

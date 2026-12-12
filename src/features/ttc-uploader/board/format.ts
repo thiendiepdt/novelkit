@@ -2,6 +2,7 @@ import { shortDate, vnClock, vnDayKey } from '../revenue/vnTime';
 import { FIELD_LABELS } from './client';
 import type { ChapterSyncAnalysis, ComparableChapter } from '../utils/syncCompare';
 import type { FolderCheck } from './folderCheck';
+import { parseWindows, upcomingTurns } from './schedule';
 import type { HistoryEntry, StorySettings, StoryStatus, StoryView, UnlockTimer } from './types';
 
 const CALM = 'border-border-main bg-bg-hover text-text-secondary';
@@ -32,8 +33,20 @@ export function nextTurnText(story: StoryView, now: number): string {
   return nextTurnAt <= now ? 'Sắp đăng' : clockText(nextTurnAt);
 }
 
-/** Hours between two turns of a story on the server. */
-const TURN_HOURS = 12;
+/** Other stories of the account push the next turn of this one to its next hours (`StoryView.crowded`). */
+export const CROWDED_TEXT = 'khung giờ này không đủ chỗ, chờ khung sau';
+
+/** Turns looked at one by one; a longer wait goes on at their pace. */
+const TURNS_AHEAD = 60;
+
+/** About how long until `turns` more turns are over: "12 giờ", "15 ngày". */
+function timeLeft({ turnGapMinutes, postWindows }: StorySettings, turns: number, now: number): string {
+  const ahead = Math.min(turns, TURNS_AHEAD);
+  const times = upcomingTurns({ turnGapMinutes, windows: parseWindows(postWindows) ?? [] }, null, now, ahead + 1);
+  const minutes = ((times[ahead] - times[0]) / ahead / 60_000) * turns;
+  if (minutes < 60) return `${Math.round(minutes)} phút`;
+  return minutes < 24 * 60 ? `${Math.round(minutes / 60)} giờ` : `${Math.round(minutes / 60 / 24)} ngày`;
+}
 
 /** Where a story stands, in one line under its progress bar. */
 export function describeStory(story: StoryView, now: number): string {
@@ -46,18 +59,18 @@ export function describeStory(story: StoryView, now: number): string {
   else {
     parts.push(`Còn ${total - done} chương gốc`);
     if (isPosting(story)) {
-      const hours = Math.ceil((total - done) / settings.perTurn) * TURN_HOURS;
-      parts.push(`khoảng ${hours < 24 ? `${hours} giờ` : `${Math.round(hours / 24)} ngày`} nữa là hết`);
+      parts.push(`khoảng ${timeLeft(settings, Math.ceil((total - done) / settings.perTurn), now)} nữa là hết`);
       if (story.nextTurnAt !== null) parts.push(`lượt kế: ${nextTurnText(story, now)}`);
+      if (story.crowded) parts.push(CROWDED_TEXT);
     }
   }
   if (lastBoardPostAt !== null) parts.push(`gần nhất: ${clockText(lastBoardPostAt)}`);
   return parts.join(' · ');
 }
 
-const KIND_TEXT: Record<HistoryEntry['kind'], string> = { initial: 'Đợt đầu', turn: 'Lượt 12 giờ', resync: 'Ghi đè' };
+const KIND_TEXT: Record<HistoryEntry['kind'], string> = { initial: 'Đợt đầu', turn: 'Lượt đăng', resync: 'Ghi đè' };
 
-/** What one post was: "Lượt 12 giờ: chương 53–54". */
+/** What one post was: "Lượt đăng: chương 53–54". */
 export function historyText({ kind, from, to }: HistoryEntry): string {
   return `${KIND_TEXT[kind]}: chương ${from === to ? from : `${from}–${to}`}`;
 }
@@ -67,7 +80,20 @@ export const storyPage = (story: StoryView) => `https://ttc.vn-converter.org/tru
 
 const TIMER_TEXT: Record<UnlockTimer, string> = { '': 'không', '8h': '8 giờ', '1d': '1 ngày', '3d': '3 ngày', '7d': '7 ngày' };
 
+/** "12 giờ 5 phút", "3 giờ", "45 phút". */
+export function gapText(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours > 0 && `${hours} giờ`, (rest > 0 || hours === 0) && `${rest} phút`].filter(Boolean).join(' ');
+}
+
+/** "07:00–10:00, 19:00–22:00", or "cả ngày". */
+export const windowsText = (postWindows: string) =>
+  postWindows === '' ? 'cả ngày' : postWindows.replaceAll('-', '–').replaceAll(',', ', ');
+
 function valueText(field: keyof StorySettings, value: StorySettings[keyof StorySettings]): string {
+  if (field === 'turnGapMinutes') return gapText(value as number);
+  if (field === 'postWindows') return windowsText(value as string);
   if (typeof value === 'boolean') return value ? 'bật' : 'tắt';
   return field === 'unlockTimer' ? TIMER_TEXT[value as UnlockTimer] : String(value);
 }

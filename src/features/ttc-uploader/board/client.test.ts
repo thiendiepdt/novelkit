@@ -19,6 +19,8 @@ const DEFAULT_SETTINGS_FOR_TEST: StorySettings = {
   unlockTimer: '',
   initialBatch: 100,
   perTurn: 1,
+  turnGapMinutes: 725,
+  postWindows: '',
 };
 
 const UNAUTHORIZED =
@@ -57,6 +59,12 @@ describe('boardClient', () => {
     ['syncAccount', 'board_sync_account', () => boardClient.syncAccount('k:1', 'u'), { apiKey: 'k:1', username: 'u' }],
     ['history', 'board_history', () => boardClient.history('k:1'), { apiKey: 'k:1' }],
     ['storyParts', 'board_story_parts', () => boardClient.storyParts('k:1', 5), { apiKey: 'k:1', storyId: 5 }],
+    [
+      'setStoryGap',
+      'board_set_story_gap',
+      () => boardClient.setStoryGap('k:1', 'u', 12),
+      { apiKey: 'k:1', username: 'u', storyGapMinutes: 12 },
+    ],
     [
       'createStory',
       'board_create_story',

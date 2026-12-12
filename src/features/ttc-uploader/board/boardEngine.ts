@@ -4,6 +4,8 @@ import {
   SHARED_FIELDS,
   SPLIT_FIELDS,
   alertsOf,
+  completeAccount,
+  completeStory,
   diffSettings,
   loadBoardState,
   mirrorPatch,
@@ -12,6 +14,7 @@ import {
   sharedFromApp,
   type BoardAlert,
   type BoardState,
+  type Pace,
   type SharedSettings,
 } from './boardState';
 import { describeBoardError, isRefusal, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
@@ -53,12 +56,10 @@ export interface BoardSnapshot {
   alerts: BoardAlert[];
 }
 
-export interface LaunchInput {
+export interface LaunchInput extends Pace {
   bookId: number;
   title: string;
   account: string;
-  initialBatch: number;
-  perTurn: number;
   /** From the `check` the user agreed to. */
   digest: string;
 }
@@ -226,6 +227,16 @@ export class BoardEngine {
     return this.send(key, (client) => client.history(key));
   }
 
+  /**
+   * Minutes between the posts of two stories of a TTC account. Changes no story, so it waits for no
+   * command; the hours of their next turns come with the lists asked for after it.
+   */
+  async setStoryGap(username: string, minutes: number): Promise<void> {
+    const key = this.keyInUse();
+    this.setAccount(await this.send(key, (client) => client.setStoryGap(key, username, minutes)));
+    await this.refresh();
+  }
+
   // ─── Commands ────────────────────────────────────────────
   // They run one after another and reject with the original error, for `describeBoardError`. An
   // answer is written only while the key is still the one the command was given with.
@@ -240,9 +251,9 @@ export class BoardEngine {
    * Put a story on the server, with this machine's settings, and push its folder. It is locked
    * from now on, and stays so once the server has it or may have it, whatever fails then.
    */
-  launch({ bookId, title, account, initialBatch, perTurn, digest }: LaunchInput): Promise<void> {
+  launch({ bookId, title, account, digest, ...pace }: LaunchInput): Promise<void> {
     // Read now: these are what the folder was checked with, and its turn may come much later.
-    const settings = { ...sharedFromApp(this.deps.settingsFor(bookId)), initialBatch, perTurn };
+    const settings = { ...sharedFromApp(this.deps.settingsFor(bookId)), ...pace };
     this.launching.push(bookId);
     this.emit();
     return this.command(bookId, 'Đang đọc folder', async (key) => {
@@ -274,9 +285,9 @@ export class BoardEngine {
   }
 
   /** Send the settings that were edited on this machine, and the pace. Nothing else ever does. */
-  saveSettings(bookId: number, schedule: Partial<Pick<StorySettings, 'initialBatch' | 'perTurn'>> = {}): Promise<void> {
+  saveSettings(bookId: number, pace: Partial<Pace> = {}): Promise<void> {
     // Read now, for the same reason as in `launch`: the next edit may be half typed by then.
-    const local = { ...sharedFromApp(this.deps.settingsFor(bookId)), ...schedule };
+    const local = { ...sharedFromApp(this.deps.settingsFor(bookId)), ...pace };
     const seen = this.storyOf(bookId);
     const edits = seen ? diffSettings(seen.settings, local) : local;
     return this.command(bookId, 'Đang lưu cài đặt', async (key) => {
@@ -603,7 +614,9 @@ export class BoardEngine {
    * - what belongs to a story that is gone goes too: its pushed digest and its alert. New
    *   alerts wait for `raiseAlerts`.
    */
-  private setLists(stories: StoryView[], accounts: AccountView[] = this.state.accounts) {
+  private setLists(nextStories: StoryView[], nextAccounts: AccountView[] = this.state.accounts) {
+    const stories = nextStories.map(completeStory);
+    const accounts = nextAccounts.map(completeAccount);
     const patches = stories.map((next) => {
       const bookId = next.ttcBookId;
       const sent = this.saving?.bookId === bookId ? this.saving.changes : {};
