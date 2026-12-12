@@ -55,6 +55,7 @@ describe('boardClient', () => {
     ['me', 'board_me', () => boardClient.me('k:1'), { apiKey: 'k:1' }],
     ['overview', 'board_overview', () => boardClient.overview('k:1'), { apiKey: 'k:1' }],
     ['syncAccount', 'board_sync_account', () => boardClient.syncAccount('k:1', 'u'), { apiKey: 'k:1', username: 'u' }],
+    ['history', 'board_history', () => boardClient.history('k:1'), { apiKey: 'k:1' }],
     ['storyParts', 'board_story_parts', () => boardClient.storyParts('k:1', 5), { apiKey: 'k:1', storyId: 5 }],
     [
       'createStory',

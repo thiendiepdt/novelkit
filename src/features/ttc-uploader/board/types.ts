@@ -70,6 +70,20 @@ export interface StoryPart {
   wordCount: number;
 }
 
+/** One post of the server to TTC (GET /api/history). */
+export interface HistoryEntry {
+  id: number;
+  storyId: number;
+  storyTitle: string;
+  at: number;
+  kind: 'resync' | 'initial' | 'turn';
+  /** Chapter numbers on TTC. */
+  from: number;
+  to: number;
+  ok: boolean;
+  message: string | null;
+}
+
 /** What Rust rejects with: `{ status, code, message, details }`. */
 export class BoardApiError extends Error {
   readonly status: number;

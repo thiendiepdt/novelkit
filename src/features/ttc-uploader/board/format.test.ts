@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { TtcChapter } from '../types';
 import { compareChapters } from '../utils/syncCompare';
-import { boardStatus, comparisonText, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from './format';
+import { boardStatus, comparisonText, describeChanges, describeStory, nextTurnText, pushedText, riskTexts, storyPage } from './format';
 import type { StorySettings, StoryView } from './types';
 
 const SETTINGS: StorySettings = {
@@ -104,6 +104,31 @@ describe('nextTurnText', () => {
   ])('has no turn to show for a story %s', (_name, patch) => {
     expect(nextTurnText(story({ nextTurnAt: at, ...patch }), at - 1)).toBe('—');
     expect(nextTurnText(story({ nextTurnAt: at, ...patch }), at + 1)).toBe('—');
+  });
+});
+
+describe('describeStory', () => {
+  const now = Date.UTC(2026, 11, 12, 12, 0);
+  const next = now + 75 * 60_000;
+  const at = (done: number, total: number, pace: Partial<StorySettings> = {}, patch: Partial<StoryView> = {}) =>
+    describeStory(
+      story({ originalsOnTtc: done, originalsTotal: total, nextTurnAt: next, settings: { ...SETTINGS, initialBatch: 0, ...pace }, ...patch }),
+      now,
+    );
+
+  it.each<[string, string, string]>([
+    ['one turn left', at(9, 10), 'Còn 1 chương gốc · khoảng 12 giờ nữa là hết · lượt kế: 20:15 12/12'],
+    ['many turns', at(10, 40), 'Còn 30 chương gốc · khoảng 15 ngày nữa là hết · lượt kế: 20:15 12/12'],
+    ['several chapters per turn, the last turn not full', at(10, 40, { perTurn: 4 }), 'Còn 30 chương gốc · khoảng 4 ngày nữa là hết · lượt kế: 20:15 12/12'],
+    ['in the first batch', at(20, 300, { initialBatch: 100 }), 'Đang đăng đợt đầu 100 chương gốc'],
+    ['a first batch larger than the story', at(5, 30, { initialBatch: 100 }), 'Đang đăng đợt đầu 30 chương gốc'],
+    ['after the first batch', at(100, 102, { initialBatch: 100 }, { nextTurnAt: null }), 'Còn 2 chương gốc · khoảng 1 ngày nữa là hết'],
+    ['paused in the first batch: no promise', at(20, 300, { initialBatch: 100 }, { status: 'paused' }), 'Còn 280 chương gốc'],
+    ['without a login', at(10, 40, {}, { accountStatus: 'needs_login' }), 'Còn 30 chương gốc'],
+    ['all posted', at(52, 52, {}, { status: 'caught_up', lastBoardPostAt: now }), 'Đã đăng hết, chờ chương mới · gần nhất: 19:00 12/12'],
+    ['nothing pushed yet', at(0, 0), 'Server chưa có chương nào'],
+  ])('%s', (_name, text, expected) => {
+    expect(text).toBe(expected);
   });
 });
 

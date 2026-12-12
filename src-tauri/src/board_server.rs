@@ -609,6 +609,13 @@ pub async fn board_overview(api_key: String) -> Result<Value, BoardError> {
     Ok(serde_json::json!({ "stories": stories?, "accounts": accounts? }))
 }
 
+/// The latest posts of every story of the key's owner, newest first.
+#[tauri::command]
+pub async fn board_history(api_key: String) -> Result<Value, BoardError> {
+    let key = resolve_key(&api_key)?;
+    read("/api/history?limit=100", &key).await
+}
+
 /// The chapters of a story as the server posts them, for the comparison with TTC.
 #[tauri::command]
 pub async fn board_story_parts(api_key: String, story_id: i64) -> Result<Value, BoardError> {

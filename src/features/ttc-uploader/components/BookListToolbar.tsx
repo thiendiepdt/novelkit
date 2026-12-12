@@ -1,4 +1,4 @@
-import { Cat, Hourglass, Plus, ScanSearch } from 'lucide-react';
+import { Cat, Hourglass, Plus, ScanSearch, TrendingUp } from 'lucide-react';
 import { STATUS_OPTIONS } from '../constants';
 import type { BookStatus } from '../constants';
 
@@ -100,6 +100,11 @@ interface BookListActionsProps {
   onMeoResync: () => void;
   /** Stories of this account imported to Mèo Truyện before. */
   meoSynced: number;
+  /** Open "Nổi bảng": the stories on the update-board server. */
+  onOpenBoard: () => void;
+  /** Stories the server is posting / has, for the button badge. */
+  boardRunning: number;
+  boardTotal: number;
 }
 
 /** The book list actions, on the page title row: right-aligned, also when they wrap. */
@@ -109,6 +114,9 @@ export function BookListActions({
   onScanSync,
   onMeoResync,
   meoSynced,
+  onOpenBoard,
+  boardRunning,
+  boardTotal,
 }: BookListActionsProps) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
@@ -122,6 +130,18 @@ export function BookListActions({
           <span className="px-1.5 rounded-full text-[10px] font-bold bg-purple/20 text-purple">{meoSynced}</span>
         </button>
       )}
+      <button
+        onClick={onOpenBoard}
+        title="Truyện đang nổi bảng qua server: tiến độ, lượt kế và lịch sử đăng"
+        className="text-xs font-medium text-gold border border-gold/40 hover:bg-gold/10 transition-colors cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap"
+      >
+        <TrendingUp size={14} /> Nổi bảng
+        {boardTotal > 0 && (
+          <span className={`px-1.5 rounded-full text-[10px] font-bold ${boardRunning > 0 ? 'bg-jade/20 text-jade' : 'bg-bg-hover text-text-dim'}`}>
+            {boardRunning}/{boardTotal}
+          </span>
+        )}
+      </button>
       <button
         onClick={onScanSync}
         title="Quét truyện có chương mới trong folder hoặc chương khác với TTC, rồi upload hàng loạt"

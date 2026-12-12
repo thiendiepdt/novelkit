@@ -161,6 +161,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       return answer;
     }),
     storyParts: vi.fn<BoardClient['storyParts']>(async () => [{ index: 1, title: 'Chương 1', wordCount: 100 }]),
+    history: vi.fn<BoardClient['history']>(async () => []),
     createStory: vi.fn<BoardClient['createStory']>(async (_key, input) => {
       const made = story(input.ttcBookId, { title: input.title, account: input.account }, input.settings);
       server.stories = [...server.stories, made];
@@ -236,6 +237,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       overview: (key) => world.overview(key),
       syncAccount: (key, username) => world.syncAccount(key, username),
       storyParts: (key, id) => world.storyParts(key, id),
+      history: (key) => world.history(key),
       createStory: (key, input) => world.createStory(key, input),
       updateSettings: (key, id, settings) => world.updateSettings(key, id, settings),
       storyAction: (key, id, action) => world.storyAction(key, id, action),
@@ -1949,6 +1951,17 @@ describe('BoardEngine.parts', () => {
     world.key = 'other:key';
     late.resolve([]);
     await refused;
+  });
+});
+
+describe('BoardEngine.history', () => {
+  it('asks with the key in use, and nothing without one', async () => {
+    const { world, engine } = await withStory();
+    expect(await engine.history()).toEqual([]);
+    expect(world.history.mock.calls).toEqual([['me:secret-key']]);
+    world.key = '';
+    await expect(engine.history()).rejects.toMatchObject({ code: 'no_key' });
+    expect(world.history).toHaveBeenCalledTimes(1);
   });
 });
 

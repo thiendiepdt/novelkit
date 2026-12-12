@@ -100,6 +100,7 @@ Outside `ttc/`, `src-tauri/src/board_server.rs` holds the calls to the update-bo
 | `board_update_settings` | board_server | Save the changed settings of a story |
 | `board_story_action` | board_server | `pause` / `resume` a story (anything else is refused without a request) |
 | `board_story_parts` | board_server | Chapters of a story as the server posts them (`/api/stories/:id/parts`) |
+| `board_history` | board_server | Latest 100 posts of the server, all stories (`/api/history`) |
 | `board_remove_story` | board_server | Take a story off the server (chapters on TTC stay) |
 | `board_push` | board_server | Push the original chapters of a folder; emits `board://push-progress` |
 
@@ -480,7 +481,7 @@ board_push (Rust)
 
 `board_overview` fetches `/api/stories` and `/api/accounts` together. The engine asks every `REFRESH_MS` (10 min), at start, when a story is opened (`handleSelectBook`), when a scan starts, and when the key changes (typed keys settle for 800 ms, so a half-typed key is not sent). While the page of a locked story is open, `useOpenStoryRefresh` also asks every minute, except while the window is hidden: right after a launch the server posts chapters every few minutes. Calls made while one is at work share one more question after it; an answer asked for before the lists changed (`version`) is dropped, and the engine asks again. After a successful refresh it syncs the cookies, then raises alerts.
 
-Time limits (`board_server.rs`): 10 s to connect; 30 s in all for `board_me`, `board_overview` and `board_story_parts`, which the server answers by itself, so that one that hangs does not hold up a scan; 120 s for every other call (creating a story and syncing a cookie make the server ask TTC).
+Time limits (`board_server.rs`): 10 s to connect; 30 s in all for `board_me`, `board_overview`, `board_story_parts` and `board_history`, which the server answers by itself, so that one that hangs does not hold up a scan; 120 s for every other call (creating a story and syncing a cookie make the server ask TTC).
 
 Alerts (`alertsOf`): an account `needs_login` ("Cần đăng nhập lại TTC", button "Đăng nhập lại"), and a story in `error` ("Nổi bảng qua server đã dừng", button "Mở truyện"; not when its account needs a login: one alert, not two). Each is shown in `BoardAlerts` while it holds, none while no API key is set; the desktop notification goes out once per alert (`alerted` is saved, also without a key; an entry leaves it when the incident is over). "Mở truyện" may have to look the story up on TTC; pressed for another alert meanwhile, the last press counts.
 
@@ -518,6 +519,10 @@ A story is locked when `engine.lockReason(bookId) !== null`. It is the lock, not
 Known gap: a normal upload already queued or running when a refresh finds the story on the server is not stopped (it needs a second machine to happen); the queue in the header still shows and cancels it.
 
 Pausing or removing a story also stops a run of the server that is posting it: the server asks before each batch (up to 100 chapters) whether the story is still there and running. A batch already on its way to TTC may still land after the story is unlocked here.
+
+### "Nổi bảng": following every story
+
+The button on the title row of the book list (posting / total stories) opens `BoardModal`: overall progress, and per story of every account its status, original chapters on TTC out of those on the server, when the next turn comes, about how long until it runs out (`describeStory`: turns left × 12 hours), the last error, and pause / resume. "Lịch sử đăng" is `engine.history` (`board_history`), read when that tab opens and after each refresh of the lists. While the window is open the lists are refreshed at once, then every minute (`useOpenStoryRefresh`).
 
 ### "So sánh server & TTC"
 

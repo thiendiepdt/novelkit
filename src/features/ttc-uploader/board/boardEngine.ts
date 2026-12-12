@@ -17,7 +17,7 @@ import {
 import { describeBoardError, isRefusal, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
 import { CookieSync } from './cookieSync';
 import { agreementOf, checkFolder, readFolder, type FolderCheck, type FolderDeps } from './folderCheck';
-import { BoardApiError, type AccountView, type StoryPart, type StorySettings, type StoryView } from './types';
+import { BoardApiError, type AccountView, type HistoryEntry, type StoryPart, type StorySettings, type StoryView } from './types';
 
 export const BOARD_STORE_KEY = 'nk_ttc_board';
 /** The server is asked again this long after the last answer. */
@@ -216,9 +216,14 @@ export class BoardEngine {
    */
   async parts(bookId: number): Promise<StoryPart[]> {
     const { id } = this.storyOnServer(bookId);
-    const key = this.deps.apiKey();
-    if (!key) throw new BoardApiError(0, 'no_key', NO_KEY);
+    const key = this.keyInUse();
     return this.send(key, (client) => client.storyParts(key, id));
+  }
+
+  /** The latest posts of the server, all stories together, newest first. Waits for no command either. */
+  async history(): Promise<HistoryEntry[]> {
+    const key = this.keyInUse();
+    return this.send(key, (client) => client.history(key));
   }
 
   // ─── Commands ────────────────────────────────────────────
@@ -358,6 +363,12 @@ export class BoardEngine {
     const answer = await request(this.deps.client);
     this.assertKey(key);
     return answer;
+  }
+
+  private keyInUse(): string {
+    const key = this.deps.apiKey();
+    if (!key) throw new BoardApiError(0, 'no_key', NO_KEY);
+    return key;
   }
 
   private assertKey(key: string) {

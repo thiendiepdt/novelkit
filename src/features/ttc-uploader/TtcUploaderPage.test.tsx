@@ -7,7 +7,7 @@ import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import { BoardContext } from './board/boardContextDefs';
 import type { BoardEngine, BoardSnapshot } from './board/boardEngine';
 import type { StoryView } from './board/types';
-import type { BoardAlerts, BoardBookControls, EndedDripNotice, ServerComparisonTable, UploadToolbar } from './components';
+import type { BoardAlerts, BoardBookControls, BoardModal, BookListActions, EndedDripNotice, ServerComparisonTable, UploadToolbar } from './components';
 import type { TtcStory } from './types';
 import TtcUploaderPage from './TtcUploaderPage';
 
@@ -48,6 +48,16 @@ vi.mock('./components', async (original) => {
           </button>
         ))}
       </>
+    ),
+    BookListActions: ({ onOpenBoard, boardRunning, boardTotal }: ComponentProps<typeof BookListActions>) => (
+      <button onClick={onOpenBoard}>{`Nổi bảng ${boardRunning}/${boardTotal}`}</button>
+    ),
+    BoardModal: ({ account, onClose, onOpenBook }: ComponentProps<typeof BoardModal>) => (
+      <div role="dialog" aria-label={`nổi bảng của ${account}`}>
+        <button onClick={onClose}>đóng nổi bảng</button>
+        <button onClick={() => onOpenBook(7)}>theo dõi 7</button>
+        <button onClick={() => onOpenBook(12)}>theo dõi 12</button>
+      </div>
     ),
     ChapterTable: () => <p data-testid="tab">TTC</p>,
     ResyncComparisonTable: () => <p data-testid="tab">máy</p>,
@@ -355,6 +365,40 @@ describe('TtcUploaderPage: how the open story is published', () => {
     await act(() => Promise.resolve());
     expect(screen.getByTestId('open-book').textContent).toBe('Tên mới');
     expect(toolbar()).toBe('now | null');
+  });
+
+  it('follows the stories on the server from the list, and opens one of them, listed here or not', async () => {
+    const stories = [{ ttcBookId: 7, status: 'running', title: 'Truyện A' }, { ttcBookId: 12, status: 'paused', title: 'Truyện B' }] as const;
+    open({ stories: [...stories] });
+    const dialog = () => screen.queryByRole('dialog', { name: 'nổi bảng của me' });
+    expect(dialog()).toBeNull();
+    click('Nổi bảng 1/2');
+    click('đóng nổi bảng');
+    expect(dialog()).toBeNull();
+
+    click('Nổi bảng 1/2');
+    click('theo dõi 7');
+    expect(screen.getByTestId('open-book').textContent).toBe('Truyện A');
+    click('Quay lại');
+    expect(dialog()).toBeNull();
+
+    // Not in the loaded list: looked up on TTC, which closing the window must not stop.
+    fetchAllBooks.mockResolvedValue([{ id: 12, title: 'Truyện B' } as TtcStory]);
+    click('Nổi bảng 1/2');
+    click('theo dõi 12');
+    expect(dialog()).toBeNull();
+    await act(() => Promise.resolve());
+    expect(screen.getByTestId('open-book').textContent).toBe('Truyện B');
+  });
+
+  it('drops the lookup of an alert when the window is opened meanwhile', async () => {
+    open({ stories: [{ ttcBookId: 9, status: 'error', title: 'Truyện Chín' }] });
+    fetchAllBooks.mockResolvedValue([{ id: 9, title: 'Truyện Chín' } as TtcStory]);
+    click('mở truyện 9');
+    click('Nổi bảng 0/1');
+    await act(() => Promise.resolve());
+    expect(screen.queryByTestId('open-book')).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'nổi bảng của me' })).toBeTruthy();
   });
 
   it('is in server mode for as long as the server side locks the story, in its list or not', () => {

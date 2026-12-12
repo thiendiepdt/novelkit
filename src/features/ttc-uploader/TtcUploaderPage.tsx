@@ -30,7 +30,8 @@ import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
 import { fetchAllBooks } from './utils/ttcLists';
 import { useBoard, useOpenStoryRefresh } from './board';
-import { BoardAlerts, BoardBookControls, EndedDripNotice, ServerComparisonTable } from './components';
+import { isPosting } from './board/format';
+import { BoardAlerts, BoardBookControls, BoardModal, EndedDripNotice, ServerComparisonTable } from './components';
 import { FolderSyncNote } from './components/FolderSyncNote';
 import type { UploadMode } from './components/UploadToolbar';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -115,6 +116,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const [showSyncScan, setShowSyncScan] = useState(false);
   const [meoBook, setMeoBook] = useState<TtcStory | null>(null);
   const [showMeoResync, setShowMeoResync] = useState(false);
+  const [showBoard, setShowBoard] = useState(false);
   const meo = useMeoTruyenLinks();
   const meoSynced = books.allBooks.filter((b) => meo.links[b.id]).length;
   const [activeTab, setActiveTab] = useState<'remote' | 'local' | 'server'>('remote');
@@ -172,6 +174,13 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
       setOpening(null);
       setOpenError(`Không mở được truyện “${title}”: ${e instanceof Error && e.message ? e.message : String(e)}`);
     }
+  };
+
+  /** Like any view, it stops a lookup; unlike them it may start one as it closes, so it is not in `view`. */
+  const openBoard = () => {
+    lookup.current = { token: lookup.current.token + 1, bookId: null };
+    setOpening(null);
+    setShowBoard(true);
   };
 
   const handleBackToList = useCallback(() => {
@@ -354,6 +363,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           onScanSync={() => setShowSyncScan(true)}
           onMeoResync={() => setShowMeoResync(true)}
           meoSynced={meoSynced}
+          onOpenBoard={openBoard}
+          boardRunning={boardSnapshot?.stories.filter(isPosting).length ?? 0}
+          boardTotal={boardSnapshot?.stories.length ?? 0}
         />
 
         <div style={{ animation: 'slideUp 0.4s ease-out' }}>
@@ -552,6 +564,18 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           onOpenBook={(book) => {
             setShowSyncScan(false);
             handleSelectBook(book);
+          }}
+        />
+      )}
+
+      {/* "Nổi bảng": the stories on the update-board server, and what it posted */}
+      {showBoard && (
+        <BoardModal
+          account={account.username}
+          onClose={() => setShowBoard(false)}
+          onOpenBook={(id) => {
+            setShowBoard(false);
+            void openBookById(id);
           }}
         />
       )}

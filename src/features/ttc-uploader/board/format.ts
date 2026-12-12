@@ -2,7 +2,7 @@ import { shortDate, vnClock, vnDayKey } from '../revenue/vnTime';
 import { FIELD_LABELS } from './client';
 import type { ChapterSyncAnalysis, ComparableChapter } from '../utils/syncCompare';
 import type { FolderCheck } from './folderCheck';
-import type { StorySettings, StoryStatus, StoryView, UnlockTimer } from './types';
+import type { HistoryEntry, StorySettings, StoryStatus, StoryView, UnlockTimer } from './types';
 
 const CALM = 'border-border-main bg-bg-hover text-text-secondary';
 const WRONG = 'border-crimson/40 bg-crimson/10 text-crimson';
@@ -19,11 +19,47 @@ export function boardStatus(story: StoryView): { text: string; className: string
   return story.accountStatus === 'needs_login' ? { text: 'Cần đăng nhập lại', className: WRONG } : STATUS[story.status];
 }
 
+/** The server posts this story when its time comes. */
+export const isPosting = (story: StoryView) => story.status === 'running' && story.accountStatus !== 'needs_login';
+
+/** `HH:mm dd/MM` in Vietnam time. */
+export const clockText = (ts: number) => `${vnClock(ts)} ${shortDate(vnDayKey(ts))}`;
+
 /** When the server posts next, `HH:mm dd/MM` in Vietnam time; `—` when it will not. */
 export function nextTurnText(story: StoryView, now: number): string {
-  const { status, accountStatus, nextTurnAt } = story;
-  if (status !== 'running' || accountStatus === 'needs_login' || nextTurnAt === null) return '—';
-  return nextTurnAt <= now ? 'Sắp đăng' : `${vnClock(nextTurnAt)} ${shortDate(vnDayKey(nextTurnAt))}`;
+  const { nextTurnAt } = story;
+  if (!isPosting(story) || nextTurnAt === null) return '—';
+  return nextTurnAt <= now ? 'Sắp đăng' : clockText(nextTurnAt);
+}
+
+/** Hours between two turns of a story on the server. */
+const TURN_HOURS = 12;
+
+/** Where a story stands, in one line under its progress bar. */
+export function describeStory(story: StoryView, now: number): string {
+  const { originalsOnTtc: done, originalsTotal: total, lastBoardPostAt, settings } = story;
+  const batch = Math.min(settings.initialBatch, total);
+  const parts: string[] = [];
+  if (total === 0) parts.push('Server chưa có chương nào');
+  else if (done >= total) parts.push('Đã đăng hết, chờ chương mới');
+  else if (isPosting(story) && done < batch) parts.push(`Đang đăng đợt đầu ${batch} chương gốc`);
+  else {
+    parts.push(`Còn ${total - done} chương gốc`);
+    if (isPosting(story)) {
+      const hours = Math.ceil((total - done) / settings.perTurn) * TURN_HOURS;
+      parts.push(`khoảng ${hours < 24 ? `${hours} giờ` : `${Math.round(hours / 24)} ngày`} nữa là hết`);
+      if (story.nextTurnAt !== null) parts.push(`lượt kế: ${nextTurnText(story, now)}`);
+    }
+  }
+  if (lastBoardPostAt !== null) parts.push(`gần nhất: ${clockText(lastBoardPostAt)}`);
+  return parts.join(' · ');
+}
+
+const KIND_TEXT: Record<HistoryEntry['kind'], string> = { initial: 'Đợt đầu', turn: 'Lượt 12 giờ', resync: 'Ghi đè' };
+
+/** What one post was: "Lượt 12 giờ: chương 53–54". */
+export function historyText({ kind, from, to }: HistoryEntry): string {
+  return `${KIND_TEXT[kind]}: chương ${from === to ? from : `${from}–${to}`}`;
 }
 
 /** Page of a story on the web site of the server. */
@@ -54,7 +90,7 @@ export function comparisonText(
   story: StoryView,
   { rows, firstChangedIndex: from, changedCount, newCount, maxLocalIndex, remoteExtra }: ChapterSyncAnalysis<ComparableChapter>,
 ): string {
-  const posting = story.status === 'running' && story.accountStatus !== 'needs_login';
+  const posting = isPosting(story);
   const idle = `Truyện đang “${boardStatus(story).text}” nên server chưa`;
   /** Last chapter that both have: an overwrite of the server ends there. */
   const to = maxLocalIndex - newCount;

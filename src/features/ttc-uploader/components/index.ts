@@ -16,6 +16,7 @@ export { CoverCropperModal } from './CoverCropperModal';
 export { default as ProxiedImage } from './ProxiedImage';
 export { ResyncComparisonTable } from './ResyncComparisonTable';
 export { AbandonCheckModal } from './AbandonCheckModal';
+export { BoardModal } from './BoardModal';
 export { EndedDripNotice } from './EndedDripNotice';
 export { ServerComparisonTable } from './ServerComparisonTable';
 export { BoardBookControls } from './BoardBookControls';
