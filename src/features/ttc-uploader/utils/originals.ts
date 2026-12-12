@@ -14,7 +14,10 @@ export interface Original {
   /** 1-based position in the folder BEFORE sorting by name: `splitFromChapter` is compared with it. */
   splitOrdinal: number;
   title: string;
-  /** Paragraphs joined by `'\n\n'`, without the title; empty when the chapter has only a title. */
+  /**
+   * Paragraphs joined by `'\n\n'`, without the title; empty when the chapter has only a title.
+   * Always what `formatText` makes of it, or the server refuses it.
+   */
   content: string;
 }
 
@@ -61,7 +64,10 @@ export function readOriginals(files: ChapterFile[], opts: ReadOptions): Omit<Fol
       ? splitFilesByFirstLine(files, Number.MAX_SAFE_INTEGER, true, 0, 0).parts
       : splitMultipleChapters(files.map(f => f.text).join('\n\n'), Number.MAX_SAFE_INTEGER, true, 0, 0).parts;
 
-  const originals: Original[] = parts.map((part, i) => ({ splitOrdinal: i + 1, title: part.title, content: part.content }));
+  // `formatText` keeps a paragraph's leading U+3000 and NBSP (the indent of Chinese novel files),
+  // except at the very start of the text it is given: there its final `trim` takes them. The splitter
+  // gave it whole files, the server gives it one chapter.
+  const originals: Original[] = parts.map((part, i) => ({ splitOrdinal: i + 1, title: part.title, content: part.content.trimStart() }));
   // Array.prototype.sort is stable (ES2019): chapters with the same title keep their folder order.
   if (opts.localSortMode === 'name') originals.sort(naturalTitleSort);
   return { sourceMode, originals };
