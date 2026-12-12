@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { emptyDay, type DayStats } from './ledger';
 import { RevenueContext } from './revenueContextDefs';
 import type { RevenueEngine, RevenueSnapshot } from './revenueEngine';
+import type { AccountRevenue } from './revenueEngines';
 import RevenuePage from './RevenuePage';
 import { addDays, DAY_MS, vnDayStart } from './vnTime';
 
@@ -26,20 +27,30 @@ const TODAY_STATS = day({ a: ['Kiếm Đạo', 50, 1] });
 
 const loadDays = vi.fn<RevenueEngine['loadDays']>();
 const refresh = vi.fn(async () => {});
-const engine = (account = 'me') => ({ account, loadDays, refresh }) as unknown as RevenueEngine;
+const refreshIfOld = vi.fn();
+const engine = (account = 'me', own: Partial<RevenueEngine> = {}) =>
+  ({ account, loadDays, refresh, refreshIfOld, ...own }) as unknown as RevenueEngine;
 const snapshot = (patch: Partial<RevenueSnapshot> = {}): RevenueSnapshot => ({
   account: 'me', todayKey: TODAY, today: TODAY_STATS, days: {}, syncing: false, error: null, lastSyncAt: 1,
   covered: [{ from: vnDayStart('2026-11-18'), to: vnDayStart(TODAY) + DAY_MS / 2 }],
   ...patch,
 });
 
-const page = (value: { engine: RevenueEngine | null; snapshot: RevenueSnapshot | null }) => (
+/** The accounts of the app, the first one active. `engines` is kept by the caller, as the store does. */
+const pageOf = (engines: RevenueEngine[], accounts: AccountRevenue[]) => (
   <MemoryRouter>
-    <RevenueContext.Provider value={value}>
+    <RevenueContext.Provider value={{ engine: engines[0] ?? null, snapshot: accounts[0]?.snapshot ?? null, accounts, engines }}>
       <RevenuePage />
     </RevenueContext.Provider>
   </MemoryRouter>
 );
+const enginesOf = new WeakMap<RevenueEngine, RevenueEngine[]>();
+/** One account. */
+const page = (value: { engine: RevenueEngine | null; snapshot: RevenueSnapshot | null }) => {
+  if (!value.engine || !value.snapshot) return pageOf([], []);
+  if (!enginesOf.has(value.engine)) enginesOf.set(value.engine, [value.engine]);
+  return pageOf(enginesOf.get(value.engine)!, [{ name: 'Tôi', engine: value.engine, snapshot: value.snapshot }]);
+};
 async function open(patch: Partial<RevenueSnapshot> = {}) {
   const me = engine();
   const { rerender } = render(page({ engine: me, snapshot: snapshot(patch) }));
@@ -56,6 +67,7 @@ beforeEach(() => {
   loadDays.mockReset();
   loadDays.mockImplementation(async (from, to) => Object.fromEntries(Object.entries(DAYS).filter(([key]) => key >= from && key <= to)));
   refresh.mockClear();
+  refreshIfOld.mockClear();
 });
 
 describe('RevenuePage', () => {
@@ -185,5 +197,87 @@ describe('RevenuePage', () => {
     await waitFor(() =>
       expect(screen.getByRole('img', { name: /tất cả truyện/ }).querySelectorAll('[data-state]')).toHaveLength(Math.ceil(200 / 7)),
     );
+  });
+});
+
+describe('RevenuePage with several accounts', () => {
+  const PHU: Record<string, DayStats> = { '2026-12-11': day({ a: ['Đại Đạo', 1000, 10] }) };
+  const mine = engine('me');
+  const other = engine('phu', { loadDays: async () => PHU });
+  const engines = [mine, other];
+  const both = (patch: Partial<RevenueSnapshot> = {}): AccountRevenue[] => [
+    { name: 'Thương Hải', engine: mine, snapshot: snapshot() },
+    {
+      name: 'Nick Phụ', engine: other,
+      // Known since 10/12 only, and nothing sold today.
+      snapshot: snapshot({ account: 'phu', today: emptyDay(), covered: [{ from: vnDayStart('2026-12-10'), to: vnDayStart(TODAY) + DAY_MS / 2 }], ...patch }),
+    },
+  ];
+  const openBoth = async (patch?: Partial<RevenueSnapshot>) => {
+    const { rerender } = render(pageOf(engines, both(patch)));
+    await screen.findByRole('heading', { name: 'Theo truyện' });
+    return { show: (accounts: AccountRevenue[], of = engines) => rerender(pageOf(of, accounts)) };
+  };
+  const pressed = () => within(screen.getByRole('group', { name: 'Tài khoản' })).getByRole('button', { pressed: true }).textContent;
+
+  it('offers no choice of account when there is only one', async () => {
+    await open();
+    expect(screen.queryByRole('group', { name: 'Tài khoản' })).toBeNull();
+  });
+
+  it('opens on the active account and switches to another, over the same days', async () => {
+    await openBoth();
+    expect(pressed()).toBe('Thương Hải');
+    press('7 ngày');
+    await waitFor(() => expect(stories()).toEqual(['Vạn Cổ', 'Kiếm Đạo']));
+    press('Nick Phụ');
+    await waitFor(() => expect(stories()).toEqual(['Đại Đạo']));
+    expect(screen.getByText('@phu')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '7 ngày' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('heading', { name: 'Theo tài khoản' })).toBeNull();
+  });
+
+  it('adds all the accounts up, says whose each story is, and leads to one account', async () => {
+    await openBoth();
+    press('Tất cả tài khoản');
+    await screen.findByRole('heading', { name: 'Theo tài khoản' });
+    expect(screen.getByText('2.250 hoa')).toBeTruthy();
+    expect(stories()).toEqual(['Đại Đạo@phu', 'Long Tàng@me', 'Vạn Cổ@me', 'Kiếm Đạo@me']);
+    const accounts = screen.getAllByTitle(/^Xem riêng/).map((b) => b.textContent);
+    expect(accounts).toEqual(['Thương Hải1.250 hoa55,6%', 'Nick Phụ1.000 hoa44,4%']);
+    // Nothing is known of the second account before 10/12.
+    expect(screen.getByText(/^27 ngày chưa đủ dữ liệu \(Thương Hải 5 ngày, Nick Phụ 27 ngày\)/)).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle('Xem riêng @phu'));
+    await waitFor(() => expect(stories()).toEqual(['Đại Đạo']));
+    expect(pressed()).toBe('Nick Phụ');
+  });
+
+  it('says which account could not be synced, and still shows what it has', async () => {
+    await openBoth({ error: 'Phiên đăng nhập TTC của phu đã hết hạn' });
+    expect(screen.queryByText(/Chưa đồng bộ được/)).toBeNull();
+    press('Tất cả tài khoản');
+    await screen.findByRole('heading', { name: 'Theo tài khoản' });
+    expect(screen.getByText(/Chưa đồng bộ được Nick Phụ: Phiên đăng nhập TTC của phu đã hết hạn/)).toBeTruthy();
+    expect(stories()).toHaveLength(4);
+  });
+
+  it('brings the shown accounts up to date, and syncs them all at a press', async () => {
+    await openBoth();
+    expect(refreshIfOld).toHaveBeenCalledTimes(1);
+    press('Tất cả tài khoản');
+    await screen.findByRole('heading', { name: 'Theo tài khoản' });
+    expect(refreshIfOld).toHaveBeenCalledTimes(3);
+    press('Làm mới');
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes back to the active account when the one shown is logged out', async () => {
+    const { show } = await openBoth();
+    press('Nick Phụ');
+    await waitFor(() => expect(stories()).toEqual(['Đại Đạo']));
+    show(both().slice(0, 1), [mine]);
+    await waitFor(() => expect(stories()).toEqual(['Long Tàng', 'Vạn Cổ', 'Kiếm Đạo']));
+    expect(screen.getByText('@me')).toBeTruthy();
   });
 });

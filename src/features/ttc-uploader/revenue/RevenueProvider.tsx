@@ -1,30 +1,25 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useActiveTtcAccount } from '../hooks/useActiveTtcAccount';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useTtcAccounts } from '../hooks/useActiveTtcAccount';
 import { RevenueContext } from './revenueContextDefs';
-import { RevenueEngine } from './revenueEngine';
-
-const noSubscribe = () => () => {};
-const noSnapshot = () => null;
+import { RevenueEngines } from './revenueEngines';
 
 /**
- * Revenue of the active TTC account for the whole app (the header ticker): one
- * `RevenueEngine` per account, replaced when the account changes.
+ * Revenue of every TTC account logged in on this computer, for the whole app: the header ticker
+ * shows the active one, the page "Doanh thu" any of them or all together.
  */
 export function RevenueProvider({ children }: { children: ReactNode }) {
-  const account = useActiveTtcAccount();
-  const [engine, setEngine] = useState<RevenueEngine | null>(null);
-  const [engineFor, setEngineFor] = useState<string | null>(null);
-  if (engineFor !== account) {
-    setEngineFor(account);
-    setEngine(account ? new RevenueEngine(account) : null);
-  }
+  const saved = useTtcAccounts();
+  const [store] = useState(() => new RevenueEngines());
 
   useEffect(() => {
-    if (!engine) return;
-    engine.start();
-    return () => engine.stop();
-  }, [engine]);
+    if (saved) store.setAccounts(saved.accounts, saved.active || null);
+  }, [store, saved]);
+  useEffect(() => () => store.stop(), [store]);
 
-  const snapshot = useSyncExternalStore(engine?.subscribe ?? noSubscribe, engine?.getSnapshot ?? noSnapshot);
-  return <RevenueContext.Provider value={{ engine, snapshot }}>{children}</RevenueContext.Provider>;
+  const { active, accounts, engines } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const value = useMemo(() => {
+    const own = accounts.find((a) => a.engine.account === active);
+    return { engine: own?.engine ?? null, snapshot: own?.snapshot ?? null, accounts, engines };
+  }, [active, accounts, engines]);
+  return <RevenueContext.Provider value={value}>{children}</RevenueContext.Provider>;
 }

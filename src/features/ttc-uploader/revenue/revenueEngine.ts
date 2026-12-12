@@ -5,8 +5,12 @@ import { commitIncomes, readMonth, readSync } from './store';
 import { walkPurchases } from './syncWalk';
 import { addDays, monthOf, vnDayKey, vnDayStart } from './vnTime';
 
-/** How often the open app looks for new purchases. */
+/** How often the open app looks for new purchases of the active account. */
 export const POLL_MS = 2 * 60_000;
+/** And of the others: often enough to lose nothing, seldom enough not to weigh on TTC. */
+export const BACKGROUND_POLL_MS = 10 * 60_000;
+/** The others start reading this long after the app, not all at the same moment as the active one. */
+const BACKGROUND_START_MS = 5_000;
 const PAGE_DELAY_MS = 300;
 
 export interface RevenueSnapshot {
@@ -44,7 +48,7 @@ const defaultDeps: EngineDeps = {
 const errorMessage = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e));
 
 /**
- * The revenue of one account while the app runs: syncs on start, then every `POLL_MS`,
+ * The revenue of one account while the app runs: syncs on start, then at its pace (`setPace`),
  * and rolls over at midnight (Vietnam time). A plain store for `useSyncExternalStore`;
  * `stop` (account switched, app closed) drops whatever a running sync has not written.
  */
@@ -60,6 +64,10 @@ export class RevenueEngine {
   /** Generation of the sync in progress (a stopped one ends at its next page). */
   private runningGen: number | null = null;
   private timers: ReturnType<typeof setTimeout>[] = [];
+  private pollTimer: ReturnType<typeof setTimeout> | undefined;
+  private pollMs = POLL_MS;
+  /** Started, and past its first sync: the next one is on a timer. */
+  private polling = false;
   private readonly deps: EngineDeps;
   readonly account: string;
 
@@ -96,6 +104,23 @@ export class RevenueEngine {
     this.generation++;
     this.timers.forEach(clearTimeout);
     this.timers = [];
+    clearTimeout(this.pollTimer);
+    this.polling = false;
+  }
+
+  /** How often to sync from now on; at once when, at the new pace, the last sync is too old. */
+  setPace(pollMs: number): void {
+    if (pollMs === this.pollMs) return;
+    this.pollMs = pollMs;
+    if (!this.polling) return;
+    clearTimeout(this.pollTimer);
+    const age = this.deps.now() - (this.snap.lastSyncAt ?? 0);
+    this.schedulePoll(this.generation, Math.max(0, pollMs - age));
+  }
+
+  /** Sync unless it was done within `POLL_MS`: for a view that opens on this account. */
+  refreshIfOld(): void {
+    if (this.deps.now() - (this.snap.lastSyncAt ?? 0) >= POLL_MS) void this.refresh();
   }
 
   /** Sync now (no-op while one is running). */
@@ -157,19 +182,21 @@ export class RevenueEngine {
       if (this.alive(gen)) this.publish({ error: errorMessage(e) });
       return;
     }
+    this.scheduleMidnight(gen);
+    if (this.pollMs !== POLL_MS) await this.deps.delay(BACKGROUND_START_MS);
     await this.syncOnce(gen);
     if (!this.alive(gen)) return;
-    this.schedulePoll(gen);
-    this.scheduleMidnight(gen);
+    this.polling = true;
+    this.schedulePoll(gen, this.pollMs);
   }
 
-  private schedulePoll(gen: number) {
-    this.timers.push(
-      setTimeout(async () => {
-        await this.syncOnce(gen);
-        if (this.alive(gen)) this.schedulePoll(gen);
-      }, POLL_MS),
-    );
+  private schedulePoll(gen: number, ms: number) {
+    this.pollTimer = setTimeout(async () => {
+      await this.syncOnce(gen);
+      // `setPace` may have set another timer meanwhile.
+      clearTimeout(this.pollTimer);
+      if (this.alive(gen)) this.schedulePoll(gen, this.pollMs);
+    }, ms);
   }
 
   /** At 00:00 the new day starts from zero (its month file is created by the first purchase). */

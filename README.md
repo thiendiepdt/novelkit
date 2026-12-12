@@ -69,6 +69,7 @@
 - Phiên đăng nhập TTC hết hạn thì server dừng đăng truyện đó: NovelKit báo trên danh sách truyện, đăng nhập lại là server được gửi phiên mới.
 
 ### 📊 Doanh thu *(Desktop only)*
+- Xem từng tài khoản TTC hoặc tổng của mọi tài khoản đã đăng nhập trong app.
 - Doanh thu từng truyện theo khoảng thời gian, sắp xếp theo hoa, lượt mua hay ngày gần nhất; bấm vào truyện để xem biểu đồ từng ngày.
 - Số liệu đọc từ thông báo mua chương của TTC và lưu trên máy. TTC chỉ giữ khoảng 7 ngày thông báo, nên ngày nào app không kịp đọc sẽ được đánh dấu là thiếu dữ liệu.
 

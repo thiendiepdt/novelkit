@@ -24,7 +24,7 @@ describe('RevenueTicker', () => {
   it('opens the details outside the header, whose backdrop-filter would trap a fixed overlay', async () => {
     render(
       <MemoryRouter>
-        <RevenueContext.Provider value={{ engine, snapshot }}>
+        <RevenueContext.Provider value={{ engine, snapshot, accounts: [], engines: [] }}>
           <header>
             <RevenueTicker />
           </header>

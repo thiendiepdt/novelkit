@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Flower2, RefreshCw, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { isTauri } from '@/shared/utils/platform';
@@ -11,6 +11,7 @@ import {
   daysWithData,
   firstSort,
   longDate,
+  mergeReports,
   PRESETS,
   rangeOf,
   searchStories,
@@ -23,7 +24,7 @@ import {
   type StoryRow,
 } from './report';
 import { useRevenue } from './revenueContextDefs';
-import type { RevenueEngine, RevenueSnapshot } from './revenueEngine';
+import type { AccountRevenue } from './revenueEngines';
 import { useRevenueDays } from './useRevenueDays';
 import { shortDate, vnClock, vnDayKey } from './vnTime';
 
@@ -46,34 +47,72 @@ function Message({ children }: { children: ReactNode }) {
   );
 }
 
-/** "Doanh thu": what each story of the active account brought in, from the ledger on this computer. */
+/** "Doanh thu": what each story brought in, for one account or all of them, from the ledgers on this computer. */
 export default function RevenuePage() {
-  const { engine, snapshot } = useRevenue();
+  const { accounts } = useRevenue();
   if (!isTauri()) return <Message>Doanh thu chỉ có trên bản desktop của NovelKit.</Message>;
-  if (!engine || !snapshot) {
+  if (accounts.length === 0) {
     return (
       <Message>
         Đăng nhập TTC ở mục <Link to="/ttc-uploader">TTC Uploader</Link> để xem doanh thu.
       </Message>
     );
   }
-  // Another account: its own range, search and open stories.
-  return <AccountRevenue key={snapshot.account} engine={engine} snapshot={snapshot} />;
+  return <Revenue />;
 }
 
-function AccountRevenue({ engine, snapshot }: { engine: RevenueEngine; snapshot: RevenueSnapshot }) {
-  const { todayKey, covered } = snapshot;
-  const [choice, setChoice] = useState<Preset | Range>('30d');
-  const firstKey = covered.length > 0 ? vnDayKey(covered[0].from) : todayKey;
-  const range = typeof choice === 'string' ? rangeOf(choice, todayKey, firstKey) : choice;
-  const { loaded, loading, error } = useRevenueDays(engine, snapshot, range);
+/** Picked in place of a username: every account together. */
+const ALL = '*';
 
-  const report = useMemo(() => {
-    if (!loaded) return null;
-    // Today runs on while a sync reads the new purchases.
-    const days = { ...loaded.days, [todayKey]: snapshot.today };
-    return buildReport(days, loaded.from, loaded.to, covered, todayKey);
-  }, [loaded, snapshot.today, covered, todayKey]);
+function Chip({ active, onClick, children, title }: { active: boolean; onClick: () => void; children: ReactNode; title?: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      title={title}
+      className={`max-w-64 truncate rounded-lg border px-3 py-1.5 text-sm transition-colors cursor-pointer ${
+        active ? 'border-gold/50 bg-gold/15 font-semibold text-gold' : 'border-border-main text-text-secondary hover:border-border-hover hover:text-text-primary'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Revenue() {
+  const { engine: activeEngine, accounts, engines: allEngines } = useRevenue();
+  const [picked, setPicked] = useState<string | null>(null);
+  const [choice, setChoice] = useState<Preset | Range>('30d');
+
+  // The active account until another is picked; an account that was logged out is gone from here too.
+  const known = accounts.some((a) => a.engine.account === picked) || (picked === ALL && accounts.length > 1);
+  const scope = known && picked !== null ? picked : (activeEngine ?? allEngines[0]).account;
+  const engines = useMemo(() => (scope === ALL ? allEngines : allEngines.filter((e) => e.account === scope)), [allEngines, scope]);
+  const shown = useMemo(() => accounts.filter((a) => scope === ALL || a.engine.account === scope), [accounts, scope]);
+
+  // The accounts in the background are read seldom: up to date once someone looks.
+  useEffect(() => engines.forEach((engine) => engine.refreshIfOld()), [engines]);
+
+  const { todayKey } = shown[0].snapshot;
+  const firstKey = shown
+    .map(({ snapshot: { covered } }) => (covered.length > 0 ? vnDayKey(covered[0].from) : todayKey))
+    .reduce((first, key) => (key < first ? key : first));
+  const range = typeof choice === 'string' ? rangeOf(choice, todayKey, firstKey) : choice;
+  const version = shown.map(({ snapshot }) => `${snapshot.todayKey}|${snapshot.lastSyncAt}`).join();
+  const { loaded, loading, error } = useRevenueDays(engines, range, version);
+
+  const parts = useMemo(
+    () =>
+      loaded &&
+      shown.map(({ name, engine: { account }, snapshot }) => {
+        // Today runs on while a sync reads the new purchases.
+        const days = { ...loaded.days[account], [snapshot.todayKey]: snapshot.today };
+        return { name, account, report: buildReport(days, loaded.from, loaded.to, snapshot.covered, snapshot.todayKey) };
+      }),
+    [loaded, shown],
+  );
+  const report = useMemo(() => parts && (parts.length === 1 ? parts[0].report : mergeReports(parts)), [parts]);
 
   const pickDate = (side: keyof Range, key: string) => {
     if (!key) return;
@@ -87,64 +126,81 @@ function AccountRevenue({ engine, snapshot }: { engine: RevenueEngine; snapshot:
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Flower2 size={24} className="text-gold" />
         <h1 className="text-xl md:text-2xl font-bold text-gold">Doanh thu</h1>
-        <span className="text-sm text-text-dim">@{snapshot.account}</span>
-        <div className="ml-auto flex items-center gap-3 text-xs text-text-dim">
-          {snapshot.error ? (
-            <span className="text-crimson">Lỗi đồng bộ: {snapshot.error}</span>
-          ) : snapshot.syncing ? (
-            'Đang đọc thông báo mua chương trên TTC...'
-          ) : (
-            snapshot.lastSyncAt && `Đồng bộ lúc ${vnClock(snapshot.lastSyncAt)}`
-          )}
-          <button
-            type="button"
-            onClick={() => void engine.refresh()}
-            disabled={snapshot.syncing}
-            className="flex items-center gap-1.5 rounded-lg border border-border-main px-3 py-1.5 text-text-secondary hover:text-gold hover:border-border-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default"
-          >
-            <RefreshCw size={14} className={snapshot.syncing ? 'motion-safe:animate-spin' : ''} /> Làm mới
-          </button>
-        </div>
+        <span className="text-sm text-text-dim">{scope === ALL ? `${shown.length} tài khoản` : `@${scope}`}</span>
+        <SyncState accounts={shown} onRefresh={() => engines.forEach((engine) => void engine.refresh())} />
       </div>
 
-      {/* One row of filters, above all that it scopes */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div role="group" aria-label="Khoảng thời gian" className="flex flex-wrap gap-1.5">
-          {PRESETS.map((preset) => {
-            const active = choice === preset.value;
-            return (
-              <button
-                key={preset.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setChoice(preset.value)}
-                className={`rounded-lg border px-3 py-1.5 text-sm transition-colors cursor-pointer ${
-                  active ? 'border-gold/50 bg-gold/15 font-semibold text-gold' : 'border-border-main text-text-secondary hover:border-border-hover hover:text-text-primary'
-                }`}
-              >
+      {/* The filters, above all that they scope */}
+      <div className="flex flex-col gap-2.5">
+        {accounts.length > 1 && (
+          <div role="group" aria-label="Tài khoản" className="flex flex-wrap gap-1.5">
+            <Chip active={scope === ALL} onClick={() => setPicked(ALL)}>
+              Tất cả tài khoản
+            </Chip>
+            {accounts.map(({ name, engine: { account } }) => (
+              <Chip key={account} active={scope === account} onClick={() => setPicked(account)} title={`@${account}`}>
+                {name}
+              </Chip>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div role="group" aria-label="Khoảng thời gian" className="flex flex-wrap gap-1.5">
+            {PRESETS.map((preset) => (
+              <Chip key={preset.value} active={choice === preset.value} onClick={() => setChoice(preset.value)}>
                 {preset.label}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex items-center gap-2 text-sm text-text-dim">
-          <DateInput label="Từ ngày" value={range.from} max={todayKey} onChange={(key) => pickDate('from', key)} />
-          đến
-          <DateInput label="Đến ngày" value={range.to} max={todayKey} onChange={(key) => pickDate('to', key)} />
+              </Chip>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 text-sm text-text-dim">
+            <DateInput label="Từ ngày" value={range.from} max={todayKey} onChange={(key) => pickDate('from', key)} />
+            đến
+            <DateInput label="Đến ngày" value={range.to} max={todayKey} onChange={(key) => pickDate('to', key)} />
+          </div>
         </div>
       </div>
 
+      {shown.map(
+        ({ name, engine: { account }, snapshot }) =>
+          snapshot.error && (
+            <p key={account} className="rounded-lg border border-crimson/30 bg-crimson/10 p-3 text-sm text-crimson break-words">
+              Chưa đồng bộ được {name}: {snapshot.error}. Số liệu dưới đây là của lần đồng bộ trước.
+            </p>
+          ),
+      )}
       {error && (
         <p role="alert" className="rounded-lg border border-crimson/30 bg-crimson/10 p-3 text-sm text-crimson">
           Không đọc được dữ liệu doanh thu trên máy: {error}
         </p>
       )}
-      {report && (
+      {report && parts && (
         <div className={`flex flex-col gap-5 transition-opacity ${loading ? 'opacity-60' : ''}`}>
-          <Overview report={report} />
-          <Stories report={report} />
+          <Overview report={report} parts={parts} />
+          {parts.length > 1 && <ByAccount parts={parts} total={report.hoa} onPick={setPicked} />}
+          {/* Other accounts: another search, other open stories */}
+          <Stories key={scope} report={report} />
         </div>
       )}
+    </div>
+  );
+}
+
+function SyncState({ accounts, onRefresh }: { accounts: AccountRevenue[]; onRefresh: () => void }) {
+  const syncing = accounts.some((a) => a.snapshot.syncing);
+  const times = accounts.map((a) => a.snapshot.lastSyncAt);
+  // Of several accounts, the one read longest ago: nothing shown is older.
+  const oldest = times.every((time) => time !== null) ? Math.min(...times) : null;
+  return (
+    <div className="ml-auto flex items-center gap-3 text-xs text-text-dim">
+      {syncing ? 'Đang đọc thông báo mua chương trên TTC...' : oldest !== null && `Đồng bộ lúc ${vnClock(oldest)}`}
+      <button
+        type="button"
+        onClick={onRefresh}
+        disabled={syncing}
+        className="flex items-center gap-1.5 rounded-lg border border-border-main px-3 py-1.5 text-text-secondary hover:text-gold hover:border-border-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default"
+      >
+        <RefreshCw size={14} className={syncing ? 'motion-safe:animate-spin' : ''} /> Làm mới
+      </button>
     </div>
   );
 }
@@ -162,9 +218,47 @@ function DateInput({ label, value, max, onChange }: { label: string; value: stri
   );
 }
 
-function Overview({ report }: { report: Report }) {
+interface AccountPart {
+  name: string;
+  account: string;
+  report: Report;
+}
+
+const missingDays = (report: Report) => report.complete.filter((c) => c !== 'full').length;
+
+/** What each account brought in, the largest first; a press shows that account alone. */
+function ByAccount({ parts, total, onPick }: { parts: AccountPart[]; total: number; onPick: (account: string) => void }) {
+  const most = Math.max(1, ...parts.map((p) => p.report.hoa));
+  return (
+    <section className="rounded-xl border border-border-main bg-bg-card p-4">
+      <h2 className="mb-2 text-sm font-semibold text-text-primary">Theo tài khoản</h2>
+      <ul className="flex flex-col">
+        {[...parts]
+          .sort((a, b) => b.report.hoa - a.report.hoa)
+          .map(({ name, account, report }) => (
+            <li key={account}>
+              <button
+                type="button"
+                onClick={() => onPick(account)}
+                title={`Xem riêng @${account}`}
+                className="-mx-2 grid w-[calc(100%+1rem)] grid-cols-[minmax(0,12rem)_minmax(0,1fr)_auto_3.5rem] items-center gap-4 rounded-lg px-2 py-2 text-left text-sm transition-colors cursor-pointer hover:bg-white/[0.03]"
+              >
+                <span className="truncate font-medium text-text-primary">{name}</span>
+                <span className="h-2 rounded-r bg-gold" style={{ width: `${(report.hoa / most) * 100}%` }} />
+                <span className="text-right font-semibold tabular-nums text-text-primary">{formatHoa(report.hoa)} hoa</span>
+                <span className="text-right tabular-nums text-text-secondary">{percent(report.hoa, total)}</span>
+              </button>
+            </li>
+          ))}
+      </ul>
+    </section>
+  );
+}
+
+function Overview({ report, parts }: { report: Report; parts: AccountPart[] }) {
   const best = bestDay(report);
-  const missing = report.complete.filter((c) => c !== 'full').length;
+  const missing = missingDays(report);
+  const lacking = parts.length > 1 ? parts.filter((p) => missingDays(p.report) > 0).map((p) => `${p.name} ${missingDays(p.report)} ngày`) : [];
   const tiles = [
     { label: 'Tổng doanh thu', value: `${formatHoa(report.hoa)} hoa`, detail: `${formatHoa(report.count)} lượt mua`, accent: true },
     { label: 'Trung bình mỗi ngày', value: `${formatHoa(dailyAverage(report, report.complete))} hoa`, detail: `tính trên ${daysWithData(report.complete)} ngày có dữ liệu` },
@@ -187,7 +281,8 @@ function Overview({ report }: { report: Report }) {
         <h2 className="text-sm font-semibold text-text-primary">Tất cả truyện</h2>
         {missing > 0 && (
           <p className="mt-1 text-xs text-text-dim">
-            {missing} ngày chưa đủ dữ liệu. TTC chỉ giữ thông báo khoảng 7 ngày, ngày nào app không kịp đọc thì không lấy lại được.
+            {missing} ngày chưa đủ dữ liệu{lacking.length > 0 && ` (${lacking.join(', ')})`}. TTC chỉ giữ thông báo khoảng 7 ngày, ngày nào app
+            không kịp đọc thì không lấy lại được.
           </p>
         )}
         <DailyRevenue name="tất cả truyện" keys={report.keys} series={report} complete={report.complete} height="h-48" />
@@ -293,6 +388,7 @@ function StoryLine({ rank, row, report, open, onToggle }: { rank: number; row: S
             <span className="truncate" title={row.title}>
               {row.title}
             </span>
+            {row.account && <span className="max-w-32 shrink-0 truncate text-xs font-normal text-purple">@{row.account}</span>}
           </button>
         </td>
         <td className="px-3 py-2.5">

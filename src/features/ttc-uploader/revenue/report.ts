@@ -20,6 +20,8 @@ export interface StoryRow extends Series {
   title: string;
   /** Last day of the range with revenue. */
   lastDay: string;
+  /** Whose story it is, in a report of several accounts. */
+  account?: string;
 }
 
 export interface Report extends Series {
@@ -68,6 +70,26 @@ export function buildReport(days: Record<string, DayStats>, from: string, to: st
     return missing.length > 0 ? 'partial' : 'full';
   });
   return { keys, complete, stories: [...stories.values()], ...all };
+}
+
+const addUp = (lists: number[][], length: number) => Array.from({ length }, (_, i) => lists.reduce((sum, list) => sum + list[i], 0));
+
+/**
+ * The accounts together, over the same days. A day is complete only when it is for each of them:
+ * one that is missing may have sold something.
+ */
+export function mergeReports(parts: { account: string; report: Report }[]): Report {
+  const reports = parts.map((p) => p.report);
+  const keys = reports[0]?.keys ?? [];
+  return {
+    keys,
+    hoa: reports.reduce((sum, r) => sum + r.hoa, 0),
+    count: reports.reduce((sum, r) => sum + r.count, 0),
+    daily: addUp(reports.map((r) => r.daily), keys.length),
+    dailyCount: addUp(reports.map((r) => r.dailyCount), keys.length),
+    complete: keys.map((_, i) => completenessOf(reports.map((r) => r.complete[i]), { start: 0, end: reports.length })),
+    stories: parts.flatMap(({ account, report }) => report.stories.map((story) => ({ ...story, id: `${account}/${story.id}`, account }))),
+  };
 }
 
 // ─── Range ─────────────────────────────────────────────────
@@ -149,10 +171,12 @@ export function binsOf(keys: string[]): Bin[] {
   return bins;
 }
 
-export const sumOf = (values: number[], { start, end }: Bin) => values.slice(start, end).reduce((sum, v) => sum + v, 0);
+type Slice = Pick<Bin, 'start' | 'end'>;
+
+export const sumOf = (values: number[], { start, end }: Slice) => values.slice(start, end).reduce((sum, v) => sum + v, 0);
 
 /** Days without any data count for nothing, unless all of them are. */
-export function completenessOf(complete: Completeness[], { start, end }: Bin): Completeness {
+export function completenessOf(complete: Completeness[], { start, end }: Slice): Completeness {
   const part = complete.slice(start, end);
   if (part.every((c) => c === 'none')) return 'none';
   return part.every((c) => c === 'full') ? 'full' : 'partial';

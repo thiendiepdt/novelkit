@@ -209,10 +209,10 @@ engine keeps its lists (refreshed every 10 min, every minute while the page of a
 gives it the newer TTC cookies (cookieSync.ts), raises alerts, and runs the commands: check → launch /
 push (folderCheck.ts), saveSettings, pause, resume, remove. The desktop needs an API key issued by the server's owner (Settings → Server nổi bảng).
 
-Revenue ("Doanh thu", revenue/): RevenueProvider (App, desktop) → RevenueEngine per active account;
+Revenue ("Doanh thu", revenue/): RevenueProvider (App, desktop) → RevenueEngines: a RevenueEngine per saved account;
 RevenueTicker in the shared Header (today's hoa, counting up) → RevenueModal (days, hours, stories).
 Read from the purchase notifications of TTC, kept as daily totals in revenue/<user>/<YYYY-MM>.json.
-RevenuePage (/doanh-thu, sidebar): stories over a range, sortable, each with its own chart; from that ledger alone.
+RevenuePage (/doanh-thu, sidebar): stories of one account or all together over a range, sortable, each with its own chart; from those ledgers alone.
 
 Mèo Truyện (meotruyen/): useMeoTruyenUpload reads the folder, the site's genres, the TTC poster and
 the source book's labels (sources/), picks the tags those labels name exactly (sourceTags.ts +

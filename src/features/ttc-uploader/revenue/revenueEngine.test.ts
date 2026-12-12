@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { RevenueEngine, type EngineDeps } from './revenueEngine';
+import { BACKGROUND_POLL_MS, POLL_MS, RevenueEngine, type EngineDeps } from './revenueEngine';
 import { EMPTY_SYNC, emptyDay, type DayStats, type SyncState } from './ledger';
 import type { NotificationEntry } from './parsePurchases';
 
@@ -85,6 +85,66 @@ describe('RevenueEngine', () => {
     engine.start();
     await vi.waitFor(() => expect(engine!.getSnapshot().error).toMatch(/hết hạn/));
     expect(engine.getSnapshot().today.hoa).toBe(42);
+  });
+
+  describe('pace', () => {
+    afterEach(() => vi.useRealTimers());
+    /** An engine on a clock of its own; `syncs()` = how often it asked TTC. */
+    async function running(pace: number) {
+      vi.useFakeTimers();
+      vi.setSystemTime(NOW);
+      const fetchPage = vi.fn(async () => html([item(NOW - 1000, 90)], 1));
+      const { deps } = makeDeps({ fetchPage, now: () => Date.now() });
+      engine = new RevenueEngine('thiendiepdt', deps);
+      engine.setPace(pace);
+      engine.start();
+      await vi.advanceTimersByTimeAsync(0);
+      return { syncs: () => fetchPage.mock.calls.length, pass: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+    }
+
+    it('syncs at start and then at its pace', async () => {
+      const { syncs, pass } = await running(BACKGROUND_POLL_MS);
+      expect(syncs()).toBe(1);
+      await pass(BACKGROUND_POLL_MS - 1000);
+      expect(syncs()).toBe(1);
+      await pass(1000);
+      expect(syncs()).toBe(2);
+    });
+
+    it('syncs at once when it becomes the active account and the last sync is old, else when due', async () => {
+      const { syncs, pass } = await running(BACKGROUND_POLL_MS);
+      await pass(POLL_MS + 1000);
+      engine!.setPace(POLL_MS);
+      await pass(0);
+      expect(syncs()).toBe(2);
+      await pass(POLL_MS);
+      expect(syncs()).toBe(3);
+      // And back: no sync before the longer pace is over, and only one timer is left.
+      await pass(60_000);
+      engine!.setPace(BACKGROUND_POLL_MS);
+      await pass(BACKGROUND_POLL_MS - 61_000);
+      expect(syncs()).toBe(3);
+      await pass(1000);
+      expect(syncs()).toBe(4);
+    });
+
+    it('does not sync again for a view when it just did', async () => {
+      const { syncs, pass } = await running(BACKGROUND_POLL_MS);
+      engine!.refreshIfOld();
+      await pass(0);
+      expect(syncs()).toBe(1);
+      await pass(POLL_MS);
+      engine!.refreshIfOld();
+      await pass(0);
+      expect(syncs()).toBe(2);
+    });
+
+    it('asks no more once stopped', async () => {
+      const { syncs, pass } = await running(POLL_MS);
+      engine!.stop();
+      await pass(BACKGROUND_POLL_MS);
+      expect(syncs()).toBe(1);
+    });
   });
 
   it('gives the written days of a range over several months, with today as it stands', async () => {

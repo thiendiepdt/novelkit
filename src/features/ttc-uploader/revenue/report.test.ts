@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { emptyDay, type DayStats, type Span } from './ledger';
 import {
-  bestDay, binsOf, buildReport, completenessOf, dailyAverage, daysBetween, firstSort, longDate, rangeOf, searchStories, sortStories, sumOf,
+  bestDay, binsOf, buildReport, completenessOf, dailyAverage, daysBetween, firstSort, longDate, mergeReports, rangeOf, searchStories, sortStories, sumOf,
   type StoryRow,
 } from './report';
 import { DAY_MS, vnDayStart } from './vnTime';
@@ -48,6 +48,22 @@ describe('buildReport', () => {
     expect(dailyAverage(report, report.complete)).toBe(150);
     expect(dailyAverage(report, ['none', 'none', 'none', 'none'])).toBe(0);
     expect([bestDay(report), bestDay({ hoa: 0, count: 0, daily: [0, 0], dailyCount: [0, 0] })]).toEqual([2, -1]);
+  });
+});
+
+describe('mergeReports', () => {
+  it('adds the accounts up day by day, keeps their stories apart, and wants every account for a whole day', () => {
+    const of = (days: Record<string, DayStats>, covered: Span[]) => buildReport(days, '2026-12-01', '2026-12-03', covered, '2026-12-10');
+    const a = of({ '2026-12-01': day({ 7: ['Kiếm Đạo', 100, 2] }), '2026-12-03': day({ 7: ['Kiếm Đạo', 50, 1] }) }, [covers('2026-12-02', '2026-12-03')]);
+    const b = of({ '2026-12-03': day({ 7: ['Vạn Cổ', 30, 1] }) }, [covers('2026-12-03', '2026-12-03')]);
+    const all = mergeReports([{ account: 'a', report: a }, { account: 'b', report: b }]);
+    expect(all).toMatchObject({ keys: a.keys, hoa: 180, count: 4, daily: [100, 0, 80], dailyCount: [2, 0, 2], complete: ['partial', 'partial', 'full'] });
+    expect(all.stories.map((s) => [s.id, s.account, s.title, s.hoa])).toEqual([['a/7', 'a', 'Kiếm Đạo', 150], ['b/7', 'b', 'Vạn Cổ', 30]]);
+  });
+
+  it('knows nothing of a day that no account has', () => {
+    const empty = buildReport({}, '2026-12-01', '2026-12-01', [], '2026-12-10');
+    expect(mergeReports([{ account: 'a', report: empty }, { account: 'b', report: empty }]).complete).toEqual(['none']);
   });
 });
 
