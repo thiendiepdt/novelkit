@@ -1,4 +1,3 @@
-import { invoke } from '@tauri-apps/api/core';
 import { BoardApiError } from './types';
 import type { AccountView, Me, SourceMode, StorySettings, StoryView } from './types';
 
@@ -20,6 +19,8 @@ function toApiError(e: unknown): BoardApiError {
 
 async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
   try {
+    // Loaded on demand: the web build has no Tauri runtime to import.
+    const { invoke } = await import('@tauri-apps/api/core');
     return await invoke<T>(command, args);
   } catch (e) {
     throw toApiError(e);
@@ -33,8 +34,12 @@ export interface OriginalInput {
   content: string;
 }
 
+/** Body of POST /api/stories. */
 export interface CreateStoryInput {
-  [key: string]: unknown;
+  account: string;
+  ttcBookId: number;
+  title: string;
+  settings: StorySettings;
 }
 
 /** Calls to the update-board server, through the Rust commands. The key is always the first argument. */

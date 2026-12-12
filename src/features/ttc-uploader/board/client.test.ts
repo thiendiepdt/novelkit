@@ -1,9 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BoardApiError } from './types';
+import type { StorySettings } from './types';
 import { boardClient, describeBoardError } from './client';
 
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+
+const DEFAULT_SETTINGS_FOR_TEST: StorySettings = {
+  enableSplit: true,
+  maxWords: 1700,
+  minWords: 1000,
+  roundUp: false,
+  splitFromChapter: 1,
+  skipChapters: 0,
+  chapterPrice: 0,
+  vipFromChapter: 51,
+  vipMinWords: 1450,
+  unlockTimer: '',
+  initialBatch: 100,
+  perTurn: 1,
+};
 
 const UNAUTHORIZED =
   'Server không nhận API key này (sai hoặc đã bị thu hồi). Kiểm tra ở Cài đặt → Server nổi bảng.';
@@ -33,13 +49,39 @@ describe('boardClient', () => {
     invokeMock.mockReset();
   });
 
-  it('passes the key and arguments to the command', async () => {
-    invokeMock.mockResolvedValue({ id: 1, name: 'a', email: null, role: 'uploader' });
-    await boardClient.me('k:1');
-    expect(invokeMock).toHaveBeenCalledWith('board_me', { apiKey: 'k:1' });
-    invokeMock.mockResolvedValue({ deleted: true });
-    await boardClient.removeStory('k:1', 7);
-    expect(invokeMock).toHaveBeenLastCalledWith('board_remove_story', { apiKey: 'k:1', storyId: 7 });
+  const settings = { ...DEFAULT_SETTINGS_FOR_TEST };
+  const originals = [{ splitOrdinal: 1, title: 'Chương 1', content: 'x' }];
+  const table: [string, string, () => Promise<unknown>, Record<string, unknown>][] = [
+    ['me', 'board_me', () => boardClient.me('k:1'), { apiKey: 'k:1' }],
+    ['overview', 'board_overview', () => boardClient.overview('k:1'), { apiKey: 'k:1' }],
+    ['syncAccount', 'board_sync_account', () => boardClient.syncAccount('k:1', 'u'), { apiKey: 'k:1', username: 'u' }],
+    [
+      'createStory',
+      'board_create_story',
+      () => boardClient.createStory('k:1', { account: 'u', ttcBookId: 5, title: 't', settings }),
+      { apiKey: 'k:1', input: { account: 'u', ttcBookId: 5, title: 't', settings } },
+    ],
+    [
+      'updateSettings',
+      'board_update_settings',
+      () => boardClient.updateSettings('k:1', 7, settings),
+      { apiKey: 'k:1', storyId: 7, settings },
+    ],
+    ['storyAction', 'board_story_action', () => boardClient.storyAction('k:1', 7, 'pause'), { apiKey: 'k:1', storyId: 7, action: 'pause' }],
+    ['removeStory', 'board_remove_story', () => boardClient.removeStory('k:1', 7), { apiKey: 'k:1', storyId: 7 }],
+    [
+      'push',
+      'board_push',
+      () => boardClient.push('k:1', 7, 'files', originals),
+      { apiKey: 'k:1', storyId: 7, sourceMode: 'files', originals },
+    ],
+  ];
+
+  it.each(table)('%s calls %s with exactly its arguments', async (_name, command, run, args) => {
+    invokeMock.mockResolvedValue({});
+    await run();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith(command, args);
   });
 
   it('throws a BoardApiError built from the Rust error', async () => {

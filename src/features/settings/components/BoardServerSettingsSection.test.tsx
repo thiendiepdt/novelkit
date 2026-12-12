@@ -56,4 +56,16 @@ describe('BoardServerSettingsSection', () => {
     fireEvent.change(screen.getByPlaceholderText('tên:key'), { target: { value: 'a:c' } });
     await waitFor(() => expect(screen.queryByText(/Server không nhận API key/)).toBeNull());
   });
+
+  it('ignores an answer that arrives after the key was edited', async () => {
+    let resolve: (v: unknown) => void = () => {};
+    invokeMock.mockImplementation(() => new Promise((r) => (resolve = r)));
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra key' }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
+    fireEvent.change(screen.getByPlaceholderText('tên:key'), { target: { value: 'a:c' } });
+    resolve({ id: 1, name: 'thiendiepdt', email: null, role: 'uploader' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText(/Key đúng/)).toBeNull();
+  });
 });
