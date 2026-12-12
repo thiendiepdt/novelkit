@@ -3,8 +3,8 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { AccountSwitcher } from './AccountSwitcher';
 import type { TtcAccountInfo } from '../types';
 
-const MAIN: TtcAccountInfo = { username: 'thiendiepdt', displayName: 'Thương Hải Hoành Lưu', needsLogin: false };
-const ALT: TtcAccountInfo = { username: 'acc_phu', displayName: 'Acc Phụ', needsLogin: true };
+const MAIN: TtcAccountInfo = { username: 'thiendiepdt', displayName: 'Thương Hải Hoành Lưu', needsLogin: false, loggedInAt: null };
+const ALT: TtcAccountInfo = { username: 'acc_phu', displayName: 'Acc Phụ', needsLogin: true, loggedInAt: null };
 
 function renderSwitcher(active = MAIN) {
   const handlers = { onSwitch: vi.fn(), onAdd: vi.fn(), onLogout: vi.fn() };

@@ -38,6 +38,12 @@ impl TtcSession {
         self.store.lock().unwrap().cookie_for(username)
     }
 
+    /// The named account with its cookie; never hand it to the frontend.
+    #[allow(dead_code)] // Used by the server sync module added in a later task.
+    pub(crate) fn account_for(&self, username: &str) -> Result<TtcAccount, String> {
+        self.store.lock().unwrap().account_for(Some(username))
+    }
+
     fn view(&self) -> AccountsView {
         self.store.lock().unwrap().view()
     }
@@ -105,6 +111,8 @@ async fn verify_active_account(app: &AppHandle) -> Result<AccountsView, String> 
                     display_name,
                     cookie: account.cookie.clone(),
                     needs_login: false,
+                    // Not a login: `upsert` keeps the moment already known for this cookie.
+                    logged_in_at: None,
                 });
                 store.set_active(&username).ok();
             })?;
@@ -237,6 +245,10 @@ pub async fn ttc_check_session(app: AppHandle) -> Result<LoginPoll, String> {
         return Ok(LoginPoll::Waiting);
     };
 
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     let state = app.state::<TtcSession>();
     state.update_and_emit(&app, |store| {
         store.upsert(TtcAccount {
@@ -244,6 +256,7 @@ pub async fn ttc_check_session(app: AppHandle) -> Result<LoginPoll, String> {
             display_name,
             cookie,
             needs_login: false,
+            logged_in_at: Some(now_ms),
         });
         store.set_active(&username).ok();
     })?;

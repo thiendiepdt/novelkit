@@ -6,8 +6,8 @@ import type { TtcAccountsView, TtcLoginPoll } from '../types';
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
 
-const A = { username: 'a', displayName: 'Tài khoản A', needsLogin: false };
-const B = { username: 'b', displayName: 'Tài khoản B', needsLogin: false };
+const A = { username: 'a', displayName: 'Tài khoản A', needsLogin: false, loggedInAt: null };
+const B = { username: 'b', displayName: 'Tài khoản B', needsLogin: false, loggedInAt: null };
 const view = (active: string | null, ...accounts: (typeof A)[]): TtcAccountsView => ({ active, accounts });
 
 type Handlers = Record<string, (args: Record<string, unknown>) => unknown>;

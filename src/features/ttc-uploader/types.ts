@@ -213,6 +213,8 @@ export interface TtcAccountInfo {
   displayName: string;
   /** TTC rejected the saved cookie the last time it was checked. */
   needsLogin: boolean;
+  /** Epoch ms of the login with the current cookie; null when unknown. */
+  loggedInAt: number | null;
 }
 
 export interface TtcAccountsView {

@@ -24,6 +24,10 @@ pub struct TtcAccount {
     /// The cookie was rejected the last time it was checked; kept so the user can log in again.
     #[serde(default)]
     pub needs_login: bool,
+    /// When the user logged in with this cookie (epoch ms); None when unknown (accounts
+    /// stored before this field existed, or a cookie only ever seen by verification).
+    #[serde(default)]
+    pub logged_in_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -39,6 +43,7 @@ pub struct AccountInfo {
     pub username: String,
     pub display_name: String,
     pub needs_login: bool,
+    pub logged_in_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -70,6 +75,7 @@ impl AccountsFile {
                     display_name: String::new(),
                     cookie,
                     needs_login: false,
+                    logged_in_at: None,
                 }],
             },
             None => AccountsFile::default(),
@@ -95,6 +101,7 @@ impl AccountsFile {
                     username: a.username.clone(),
                     display_name: a.display_name.clone(),
                     needs_login: a.needs_login,
+                    logged_in_at: a.logged_in_at,
                 })
                 .collect(),
         }
@@ -110,12 +117,17 @@ impl AccountsFile {
 
     /// Cookie of the named account, or of the active one when `username` is None.
     pub fn cookie_for(&self, username: Option<&str>) -> Result<String, String> {
+        self.account_for(username).map(|a| a.cookie)
+    }
+
+    /// The full account (cookie included: Rust side only), named or the active one.
+    pub fn account_for(&self, username: Option<&str>) -> Result<TtcAccount, String> {
         match username {
             None => self
                 .active_account()
-                .map(|a| a.cookie.clone())
+                .cloned()
                 .ok_or_else(|| "Chưa đăng nhập".to_string()),
-            Some(name) => self.find(name).map(|a| a.cookie.clone()).ok_or_else(|| {
+            Some(name) => self.find(name).cloned().ok_or_else(|| {
                 format!("Tài khoản {} không còn được đăng nhập trong app", name)
             }),
         }
@@ -123,14 +135,21 @@ impl AccountsFile {
 
     /// Add an account, or refresh the cookie and name of the one with the same username.
     /// A legacy entry (empty username) holding the same cookie is the same account.
-    pub fn upsert(&mut self, account: TtcAccount) {
+    /// The login moment belongs to the cookie: a verification of the same cookie (None)
+    /// keeps the known one, a different cookie takes whatever the caller knows.
+    pub fn upsert(&mut self, mut account: TtcAccount) {
         self.accounts
             .retain(|a| !(a.username.is_empty() && a.cookie == account.cookie && !account.username.is_empty()));
         if self.active.as_deref() == Some("") && self.find("").is_none() {
             self.active = Some(account.username.clone());
         }
         match self.accounts.iter_mut().find(|a| a.username == account.username) {
-            Some(existing) => *existing = account,
+            Some(existing) => {
+                if account.logged_in_at.is_none() && existing.cookie == account.cookie {
+                    account.logged_in_at = existing.logged_in_at;
+                }
+                *existing = account;
+            }
             None => self.accounts.push(account),
         }
     }
@@ -206,7 +225,47 @@ mod tests {
             display_name: format!("Tên {}", username),
             cookie: cookie.into(),
             needs_login: false,
+            logged_in_at: None,
         }
+    }
+
+    fn account_at(username: &str, cookie: &str, logged_in_at: Option<i64>) -> TtcAccount {
+        TtcAccount {
+            logged_in_at,
+            ..account(username, cookie)
+        }
+    }
+
+    #[test]
+    fn an_old_file_without_the_login_moment_still_loads() {
+        let dir = TempDir::new("accounts-old-format");
+        std::fs::write(
+            dir.0.join(ACCOUNTS_FILE),
+            r#"{"active":"a","accounts":[{"username":"a","displayName":"A","cookie":"c1"}]}"#,
+        )
+        .unwrap();
+        let file = AccountsFile::load(&dir.0);
+        assert_eq!(file.accounts.len(), 1);
+        assert_eq!(file.accounts[0].logged_in_at, None);
+    }
+
+    #[test]
+    fn verifying_the_same_cookie_keeps_the_login_moment() {
+        let mut file = AccountsFile::default();
+        file.upsert(account_at("a", "c1", Some(1_000)));
+        file.upsert(account_at("a", "c1", None));
+        assert_eq!(file.accounts[0].logged_in_at, Some(1_000));
+    }
+
+    #[test]
+    fn a_new_cookie_takes_its_own_login_moment() {
+        let mut file = AccountsFile::default();
+        file.upsert(account_at("a", "c1", Some(1_000)));
+        file.upsert(account_at("a", "c2", Some(2_000)));
+        assert_eq!(file.accounts[0].logged_in_at, Some(2_000));
+        // The old moment belonged to the old cookie: unknown for a cookie seen without a login.
+        file.upsert(account_at("a", "c3", None));
+        assert_eq!(file.accounts[0].logged_in_at, None);
     }
 
     #[test]
@@ -296,12 +355,13 @@ mod tests {
     #[test]
     fn the_view_carries_no_cookie() {
         let mut file = AccountsFile::default();
-        file.upsert(account("a", "secret-cookie"));
+        file.upsert(account_at("a", "secret-cookie", Some(1000)));
         file.set_active("a").unwrap();
         let json = serde_json::to_string(&file.view()).unwrap();
         assert!(!json.contains("secret-cookie"), "{}", json);
         assert!(json.contains("\"displayName\":\"Tên a\""), "{}", json);
         assert!(json.contains("\"needsLogin\":false"), "{}", json);
+        assert!(json.contains("\"loggedInAt\":1000"), "{}", json);
     }
 
     #[test]
