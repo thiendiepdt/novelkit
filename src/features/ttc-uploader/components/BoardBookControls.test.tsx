@@ -683,6 +683,40 @@ describe('BoardBookControls: schedule', () => {
     expect(says(/không nổi bảng nhiều hơn/)).toBe(true);
   });
 
+  it.each([
+    ['30', 30],
+    ['15', 15],
+    ['5', 5],
+  ])('takes "%s" minutes as they are typed, key by key, without hours', (text, minutes) => {
+    open({ story: story({}, { turnGapMinutes: 725 }) });
+    put('Cách nhau (giờ)', '0');
+    const before = box('Cách nhau (phút)');
+    for (let i = 1; i <= text.length; i++) {
+      put('Cách nhau (phút)', text.slice(0, i));
+      // What is typed so far stays as it is.
+      expect(before.value).toBe(text.slice(0, i));
+    }
+    fireEvent.blur(before);
+    expect(unsaved()).toBe(`Chưa lưu: Cách nhau 12 giờ 5 phút → ${minutes} phút`);
+  });
+
+  it('takes too few minutes as the fewest, once the box is left', () => {
+    open({ story: story({}, { turnGapMinutes: 60 }) });
+    put('Cách nhau (giờ)', '0');
+    put('Cách nhau (phút)', '3');
+    fireEvent.blur(box('Cách nhau (phút)'));
+    expect(box('Cách nhau (phút)').value).toBe('5');
+  });
+
+  it('says that new chapters go up at once while the first batch is not complete', () => {
+    open({ story: story({ originalsOnTtc: 58, originalsTotal: 58 }) });
+    expect(says(/^TTC mới có 58\/100 chương của Đợt đầu: chương mới đẩy lên sẽ đăng ngay/)).toBe(true);
+    expect(says(/^Các lượt tới/)).toBe(false);
+    type('Đợt đầu', '58');
+    expect(says(/chương mới đẩy lên sẽ đăng ngay/)).toBe(false);
+    expect(says(/^Các lượt tới/)).toBe(true);
+  });
+
   it('never goes under 5 minutes', () => {
     open({ story: story({}, { turnGapMinutes: 60 }) });
     put('Cách nhau (giờ)', '0');

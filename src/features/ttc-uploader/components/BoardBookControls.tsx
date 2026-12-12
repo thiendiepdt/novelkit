@@ -279,6 +279,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
       lastPostAt={story ? story.lastBoardPostAt : pace.initialBatch > 0 ? now : null}
       nextTurnAt={story && isPosting(story) && !('turnGapMinutes' in changes || 'postWindows' in changes) ? story.nextTurnAt : null}
       now={now}
+      firstBatch={story && story.originalsOnTtc < pace.initialBatch ? { done: story.originalsOnTtc, total: pace.initialBatch } : null}
       disabled={busy || !usable}
       describedBy={why}
       onChange={(edit) => setPaceEdits((edits) => ({ ...edits, ...edit }))}

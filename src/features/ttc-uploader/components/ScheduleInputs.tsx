@@ -23,6 +23,8 @@ interface ScheduleInputsProps {
   /** The next turn as the server gave it; null when these settings are not those it has. */
   nextTurnAt: number | null;
   now: number;
+  /** The first batch is not complete: a new chapter goes up at once, not at these hours. */
+  firstBatch: { done: number; total: number } | null;
   disabled: boolean;
   /** Id of the text that says why they are disabled. */
   describedBy?: string;
@@ -46,11 +48,14 @@ function TimeSelect({ label, value, disabled, describedBy, onChange }: { label: 
 }
 
 /** When the server posts the turns of a story: how far apart, and in which hours of the day. */
-export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, nextTurnAt, now, disabled, describedBy, onChange }: ScheduleInputsProps) {
+export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, nextTurnAt, now, firstBatch, disabled, describedBy, onChange }: ScheduleInputsProps) {
   const hours = Math.floor(turnGapMinutes / 60);
   const minutes = turnGapMinutes % 60;
+  /** Only a change of the hours can need this: the box of the minutes refuses fewer than `fewest`. */
   const setGap = (h: number, m: number) =>
     onChange({ turnGapMinutes: Math.min(TURN_GAP_MAX_MINUTES, Math.max(TURN_GAP_MIN_MINUTES, h * 60 + m)) });
+  // While "30" is typed the box holds "3": it waits there, and is not turned into another number.
+  const fewest = hours === 0 ? TURN_GAP_MIN_MINUTES : 0;
   const rows = postWindows === '' ? [] : postWindows.split(',');
   /** @param text - the window as edited, null to take it away */
   const setRow = (index: number, text: string | null) =>
@@ -67,7 +72,7 @@ export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, nextTu
             <span className={LABEL}>Cách nhau</span>
             <CountInput label="Cách nhau (giờ)" value={hours} min={0} max={168} disabled={disabled} describedBy={describedBy} onChange={(h) => setGap(h, minutes)} />
             <span className={LABEL}>giờ</span>
-            <CountInput label="Cách nhau (phút)" value={minutes} min={0} max={59} disabled={disabled} describedBy={describedBy} onChange={(m) => setGap(hours, m)} />
+            <CountInput label="Cách nhau (phút)" value={minutes} min={fewest} max={59} disabled={disabled} describedBy={describedBy} onChange={(m) => setGap(hours, m)} />
             <span className={LABEL}>phút</span>
           </div>
         </Tooltip>
@@ -107,7 +112,12 @@ export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, nextTu
           )}
         </div>
       </div>
-      {turns.length > 0 && (
+      {firstBatch && (
+        <p className="text-[11px] text-text-secondary">
+          TTC mới có {firstBatch.done}/{firstBatch.total} chương của Đợt đầu: chương mới đẩy lên sẽ đăng ngay, chưa theo lịch này.
+        </p>
+      )}
+      {!firstBatch && turns.length > 0 && (
         <p className="text-[11px] text-text-dim">
           Các lượt tới: <span className="text-text-secondary tabular-nums">{turns.map(clockText).join(' · ')}</span>
         </p>
