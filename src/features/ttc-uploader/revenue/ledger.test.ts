@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { addIncomes, dayCoverage, mergeSpan, missingSpans, type DayStats } from './ledger';
+import { addIncomes, dayCoverage, mergeSpan, missingSpans, type DayStats, closeEmptyGaps } from './ledger';
 import type { NotificationEntry } from './parsePurchases';
 import { vnDayStart } from './vnTime';
 
@@ -66,6 +66,22 @@ describe('mergeSpan / missingSpans', () => {
       { from: 50, to: 60 },
     ]);
     expect(missingSpans(spans, 12, 24)).toEqual([]);
+  });
+});
+
+describe('closeEmptyGaps', () => {
+  const H = 3_600_000;
+
+  it('joins the moments that syncs of an empty list left behind', () => {
+    const poll = (h: number) => ({ from: h * H, to: h * H });
+    // A list, then nothing listed any more, a first new sale, and a long time without the app.
+    const spans = [{ from: 0, to: 10 * H }, poll(10.1), poll(10.2), poll(20), { from: 20.5 * H, to: 21 * H }, poll(50)];
+    expect(closeEmptyGaps(spans)).toEqual([{ from: 0, to: 21 * H }, poll(50)]);
+  });
+
+  it('leaves a real hole alone, however short', () => {
+    const spans = [{ from: 0, to: 10 * H }, { from: 11 * H, to: 12 * H }];
+    expect(closeEmptyGaps(spans)).toEqual(spans);
   });
 });
 

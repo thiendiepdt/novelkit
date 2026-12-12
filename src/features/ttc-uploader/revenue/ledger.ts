@@ -100,6 +100,29 @@ export function mergeSpan(covered: Span[], span: Span): Span[] {
   return out;
 }
 
+/**
+ * TTC keeps several days of notifications: those made since a sync less than this ago are all still
+ * listed, and a notification younger than this has not been dropped.
+ */
+export const SURELY_LISTED_MS = DAY_MS;
+
+/**
+ * Up to version 1.8 a sync of an account with nothing listed covered only its own moment, so every
+ * two minutes left a hole although nothing was lost. Joins those moments to what is around them.
+ */
+export function closeEmptyGaps(covered: Span[]): Span[] {
+  const out: Span[] = [];
+  let emptyBefore = false;
+  for (const s of covered) {
+    const empty = s.from === s.to;
+    const last = out[out.length - 1];
+    if (last && (empty || emptyBefore) && s.from - last.to < SURELY_LISTED_MS) last.to = Math.max(last.to, s.to);
+    else out.push({ ...s });
+    emptyBefore = empty;
+  }
+  return out;
+}
+
 /** Parts of [from, to] that no span covers. */
 export function missingSpans(covered: Span[], from: number, to: number): Span[] {
   const out: Span[] = [];

@@ -1,4 +1,4 @@
-import { LEDGER_VERSION, mergeSpan, type Span, type SyncState } from './ledger';
+import { LEDGER_VERSION, mergeSpan, SURELY_LISTED_MS, type Span, type SyncState } from './ledger';
 import type { NotificationEntry, PurchasePage } from './parsePurchases';
 
 /**
@@ -76,7 +76,14 @@ export async function walkPurchases({ fetchPage, state, now, delay, onProgress, 
     await delay();
   }
 
-  const connected = edge === null || reached;
+  // The whole list was read without getting back to the last sync. Nothing is lost when that sync is
+  // recent and the newest notification it knew is old enough for TTC to have dropped it: there simply
+  // was none since. A younger one that is gone means a list that was cut, or a page gone wrong.
+  const quiet =
+    last !== undefined &&
+    startedAt - last.to < SURELY_LISTED_MS &&
+    (state.newest === null || startedAt - state.newest >= SURELY_LISTED_MS);
+  const connected = edge === null || reached || quiet;
   const from = connected && last ? last.from : Math.min(oldest, startedAt);
   const span: Span = { from, to: Math.max(startedAt, last?.to ?? startedAt) };
   const newestSeen = Number.isFinite(newest) ? newest : null;

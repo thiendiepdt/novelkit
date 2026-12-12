@@ -98,6 +98,30 @@ describe('walkPurchases', () => {
     ]);
   });
 
+  describe('an account without sales, whose old notifications TTC dropped', () => {
+    const DAY = 24 * 60;
+    /** Last synced two minutes ago; the newest notification it ever saw is `age` minutes old. */
+    const quiet = (age: number | null, synced = -2): SyncState => ({
+      version: LEDGER_VERSION, covered: [{ from: T0 - 9 * DAY * MIN, to: T0 + synced * MIN }],
+      newest: age === null ? null : T0 - age * MIN, recentIds: [],
+    });
+    const spans = async (list: NotificationEntry[], state: SyncState) => (await walk(ttc(list).fetchPage, state, 0))!.state.covered.length;
+
+    it('stays covered from one sync to the next, with an empty list or a first new sale', async () => {
+      expect(await spans([], quiet(8 * DAY))).toBe(1);
+      expect(await spans([], quiet(null))).toBe(1);
+      expect(await spans([buy(-1)], quiet(8 * DAY))).toBe(1);
+    });
+
+    it('is not trusted when a notification seen a moment ago is gone: the page is not what it should be', async () => {
+      expect(await spans([], quiet(30))).toBe(2);
+    });
+
+    it('is not trusted after more than a day without a sync', async () => {
+      expect(await spans([], quiet(8 * DAY, -2 * DAY))).toBe(2);
+    });
+  });
+
   it('gives up without a result when cancelled', async () => {
     const site = ttc([buy(0), buy(1), buy(2), buy(3)]);
     let cancelled = false;

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { addIncomes, EMPTY_SYNC, LEDGER_VERSION, type DayStats, type SyncState } from './ledger';
+import { addIncomes, closeEmptyGaps, EMPTY_SYNC, LEDGER_VERSION, type DayStats, type SyncState } from './ledger';
 import type { NotificationEntry } from './parsePurchases';
 import { monthOf, vnDayKey } from './vnTime';
 
@@ -76,7 +76,7 @@ export async function readSync(account: string): Promise<SyncState> {
     await applyCommit(account, pending.id, pending.incomes);
     await writeJson(account, 'sync', state);
   }
-  return state;
+  return { ...state, covered: closeEmptyGaps(state.covered) };
 }
 
 /**

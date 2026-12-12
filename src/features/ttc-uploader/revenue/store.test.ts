@@ -51,6 +51,13 @@ describe('commitIncomes', () => {
     expect((await readMonth('u', '2026-11'))['2026-11-03'].hoa).toBe(90);
   });
 
+  it('reads a ledger full of syncs of an empty list as one covered span', async () => {
+    const at = (minute: number) => ts + minute * 60_000;
+    const covered = [{ from: ts, to: at(5) }, ...[7, 9, 11].map((m) => ({ from: at(m), to: at(m) }))];
+    files.set('u/sync', JSON.stringify({ ...state, covered }));
+    expect((await readSync('u')).covered).toEqual([{ from: ts, to: at(11) }]);
+  });
+
   it('finishes a commit cut short after the journal, counting it once', async () => {
     failOnWrite = 2; // the month file write fails: only the journal is on disk
     await expect(commitIncomes('u', [buy(1)], state)).rejects.toThrow('app closed');
