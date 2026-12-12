@@ -1,8 +1,8 @@
 //! "Tải toàn bộ chương": every chapter of a story, saved as .txt.
 //!
-//! TTC pushes back when pages are asked for quickly (HTTP 429, "chờ Ns", 5xx), so a chapter
-//! that fails is tried again, slower, and once more at the end. What is still missing then is
-//! named with its reason: a download never passes for complete when it is not.
+//! Any of hundreds of requests may fail for a moment (a dropped connection, 5xx, HTTP 429, "chờ
+//! Ns"), so a chapter that fails is tried again, slower, and once more at the end. What is still
+//! missing then is named with its reason: a download never passes for complete when it is not.
 
 use std::collections::BTreeMap;
 use std::future::Future;
