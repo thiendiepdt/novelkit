@@ -6,15 +6,20 @@
 //! TTC cookie is read in Rust (`board_sync_account` takes only the username) and is sent
 //! to the server only; it never reaches the webview. Nothing here derives `Debug` on, or
 //! logs, a value that holds the key or the cookie.
+//!
+//! Requests go through a client that follows no redirect: a 307/308 would carry the cookie
+//! body to whatever host it names, and a 301/302 turns a POST into a GET that could pass
+//! for a success. A 3xx is an error (`bad_response`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::future::Future;
+use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::net::describe_request_error;
-use crate::ttc::client::{get_client, user_agent};
+use crate::ttc::client::user_agent;
 use crate::ttc::session::TtcSession;
 
 pub const BOARD_ORIGIN: &str = "https://ttc.vn-converter.org";
@@ -27,6 +32,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const PUSH_MAX_ITEMS: usize = 100;
 /// Ours is lower than the server's: a safety margin for the JSON the server measures.
 const PUSH_MAX_BODY: usize = 4_000_000;
+/// Hashes per check request. The server only limits the body (4 MiB); this keeps a story of
+/// tens of thousands of chapters far from it (a hash is about 67 bytes: 10 000 are ~670 KB).
 const CHECK_MAX_HASHES: usize = 10_000;
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -155,15 +162,36 @@ fn parse_reply(status: u16, body: &str) -> Result<Value, BoardError> {
         .ok_or_else(bad)
 }
 
+/// The client of the server: built once, follows no redirect (see the module comment).
+fn board_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .http1_allow_obsolete_multiline_headers_in_responses(true)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("failed to initialize the board HTTP client")
+    })
+}
+
 async fn call(
-    app: &AppHandle,
     method: reqwest::Method,
     path: &str,
     key: &str,
     body: Option<&Value>,
 ) -> Result<Value, BoardError> {
-    let mut request = get_client(app)
-        .request(method, format!("{}{}", origin(), path))
+    call_at(&origin(), method, path, key, body).await
+}
+
+async fn call_at(
+    origin: &str,
+    method: reqwest::Method,
+    path: &str,
+    key: &str,
+    body: Option<&Value>,
+) -> Result<Value, BoardError> {
+    let mut request = board_client()
+        .request(method, format!("{}{}", origin, path))
         .timeout(REQUEST_TIMEOUT)
         .header("Accept", "application/json")
         .header(
@@ -185,6 +213,13 @@ async fn call(
         )
     })?;
     let status = response.status().as_u16();
+    if (300..400).contains(&status) {
+        return Err(BoardError::new(
+            status,
+            "bad_response",
+            format!("Server nổi bảng chuyển hướng yêu cầu (HTTP {}).", status),
+        ));
+    }
     let text = response.text().await.map_err(|e| {
         BoardError::new(
             status,
@@ -244,7 +279,7 @@ where
 }
 
 /// One call, tried up to `MAX_ATTEMPTS` times when the server was not reached (status 0)
-/// or failed (5xx). A 4xx is the answer and is not retried.
+/// or failed (5xx), or the reply was lost on the way. Every push call is idempotent. A 4xx is the answer and is not retried.
 async fn with_retry<F, Fut>(
     call: &F,
     method: reqwest::Method,
@@ -259,7 +294,10 @@ where
     let mut attempt = 1;
     loop {
         match call(method.clone(), path.to_string(), body.clone()).await {
-            Err(e) if (e.status == 0 || e.status >= 500) && attempt < MAX_ATTEMPTS => {
+            Err(e)
+                if (e.status == 0 || e.status >= 500 || e.code == "network")
+                    && attempt < MAX_ATTEMPTS =>
+            {
                 attempt += 1;
                 if !retry_delay.is_zero() {
                     tokio::time::sleep(retry_delay).await;
@@ -277,8 +315,8 @@ fn batch_contents(
     contents: &[(String, &str)],
     chapter_titles: &[&str],
 ) -> Result<Vec<Vec<Value>>, BoardError> {
-    // `{"items":[]}`
-    const WRAPPER: usize = 13;
+    // `{"items":[]}`: 12 bytes.
+    const WRAPPER: usize = 12;
     let mut batches: Vec<Vec<Value>> = Vec::new();
     let mut current: Vec<Value> = Vec::new();
     let mut size = WRAPPER;
@@ -313,7 +351,7 @@ fn batch_contents(
     Ok(batches)
 }
 
-/// Why a round of the push did not finish, when it can be tried again.
+/// How a round of the push ended: finished, or to be done again from the check.
 enum Round {
     Done(Value),
     /// The server lost contents it had acknowledged: start again from the check.
@@ -336,6 +374,14 @@ where
     Fut: Future<Output = Result<Value, BoardError>>,
     P: FnMut(usize, usize),
 {
+    if originals.is_empty() {
+        // Pinning an empty list would wipe the story's chapters on the server.
+        return Err(BoardError::new(
+            0,
+            "no_chapters",
+            "Folder không có chương nào để đẩy lên server",
+        ));
+    }
     let base = format!("/api/stories/{}", story_id);
     let hashes: Vec<String> = originals.iter().map(|o| sha256_hex(&o.content)).collect();
 
@@ -457,24 +503,32 @@ where
 
 // ─── Commands ──────────────────────────────────────────────
 
+/// Path of a story action; only "pause" and "resume" exist.
+fn action_path(story_id: i64, action: &str) -> Result<String, BoardError> {
+    match action {
+        "pause" | "resume" => Ok(id_path(story_id, &format!("/{}", action))),
+        _ => Err(BoardError::new(0, "bad_action", "Thao tác không hợp lệ.")),
+    }
+}
+
 fn id_path(story_id: i64, rest: &str) -> String {
     format!("/api/stories/{}{}", story_id, rest)
 }
 
 /// Who the key belongs to (`/api/me`).
 #[tauri::command]
-pub async fn board_me(app: AppHandle, api_key: String) -> Result<Value, BoardError> {
+pub async fn board_me(api_key: String) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
-    call(&app, reqwest::Method::GET, "/api/me", &key, None).await
+    call(reqwest::Method::GET, "/api/me", &key, None).await
 }
 
 /// Stories and accounts of the key's owner, fetched together.
 #[tauri::command]
-pub async fn board_overview(app: AppHandle, api_key: String) -> Result<Value, BoardError> {
+pub async fn board_overview(api_key: String) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
     let (stories, accounts) = futures::join!(
-        call(&app, reqwest::Method::GET, "/api/stories", &key, None),
-        call(&app, reqwest::Method::GET, "/api/accounts", &key, None),
+        call(reqwest::Method::GET, "/api/stories", &key, None),
+        call(reqwest::Method::GET, "/api/accounts", &key, None),
     );
     Ok(serde_json::json!({ "stories": stories?, "accounts": accounts? }))
 }
@@ -501,8 +555,8 @@ pub async fn board_sync_account(
     drop(account);
     sync_with(
         |method, path, body| {
-            let (app, key) = (&app, &key);
-            async move { call(app, method, &path, key, Some(&body)).await }
+            let key = &key;
+            async move { call(method, &path, key, Some(&body)).await }
         },
         &username,
         body,
@@ -511,25 +565,13 @@ pub async fn board_sync_account(
 }
 
 #[tauri::command]
-pub async fn board_create_story(
-    app: AppHandle,
-    api_key: String,
-    input: Value,
-) -> Result<Value, BoardError> {
+pub async fn board_create_story(api_key: String, input: Value) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
-    call(
-        &app,
-        reqwest::Method::POST,
-        "/api/stories",
-        &key,
-        Some(&input),
-    )
-    .await
+    call(reqwest::Method::POST, "/api/stories", &key, Some(&input)).await
 }
 
 #[tauri::command]
 pub async fn board_update_settings(
-    app: AppHandle,
     api_key: String,
     story_id: i64,
     settings: Value,
@@ -537,7 +579,6 @@ pub async fn board_update_settings(
     let key = resolve_key(&api_key)?;
     let body = serde_json::json!({ "settings": settings });
     call(
-        &app,
         reqwest::Method::PUT,
         &id_path(story_id, "/settings"),
         &key,
@@ -549,19 +590,15 @@ pub async fn board_update_settings(
 /// `action` is "pause" or "resume"; anything else is refused without a request.
 #[tauri::command]
 pub async fn board_story_action(
-    app: AppHandle,
     api_key: String,
     story_id: i64,
     action: String,
 ) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
-    if action != "pause" && action != "resume" {
-        return Err(BoardError::new(0, "bad_action", "Thao tác không hợp lệ."));
-    }
+    let path = action_path(story_id, &action)?;
     call(
-        &app,
         reqwest::Method::POST,
-        &id_path(story_id, &format!("/{}", action)),
+        &path,
         &key,
         Some(&serde_json::json!({})),
     )
@@ -569,20 +606,9 @@ pub async fn board_story_action(
 }
 
 #[tauri::command]
-pub async fn board_remove_story(
-    app: AppHandle,
-    api_key: String,
-    story_id: i64,
-) -> Result<Value, BoardError> {
+pub async fn board_remove_story(api_key: String, story_id: i64) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
-    call(
-        &app,
-        reqwest::Method::DELETE,
-        &id_path(story_id, ""),
-        &key,
-        None,
-    )
-    .await
+    call(reqwest::Method::DELETE, &id_path(story_id, ""), &key, None).await
 }
 
 /// Push the chapters of a story; emits `board://push-progress` after each batch.
@@ -597,8 +623,8 @@ pub async fn board_push(
     let key = resolve_key(&api_key)?;
     push_with(
         |method, path, body| {
-            let (app, key) = (&app, &key);
-            async move { call(app, method, &path, key, Some(&body)).await }
+            let key = &key;
+            async move { call(method, &path, key, Some(&body)).await }
         },
         story_id,
         &source_mode,
@@ -791,15 +817,16 @@ mod tests {
     #[test]
     fn big_contents_keep_every_body_under_the_limit_after_escaping() {
         let fake = Fake::default();
-        // Quotes and newlines double in size once escaped.
-        let big = |c: char| format!("\"\n{}", c.to_string().repeat(300_000)).repeat(2);
+        // Raw, three of these fit a request (2.7 MB); escaped (`\"`), each is 1.8 MB and
+        // only two fit. A raw-length measure would send bodies over the limit.
+        let big = |c: char| format!("{}{}", c, "\"".repeat(900_000));
         let originals: Vec<_> = ('a'..='j')
             .enumerate()
             .map(|(i, c)| orig(i as u32 + 1, "t", &big(c)))
             .collect();
         run(&fake, &originals, |_, _| {}).unwrap();
         let bodies = fake.bodies("/contents");
-        assert!(bodies.len() > 1);
+        assert!(bodies.len() >= 5);
         for body in &bodies {
             assert!(serde_json::to_vec(body).unwrap().len() <= 4_000_000);
         }
@@ -996,5 +1023,84 @@ mod tests {
         let body = sync_body("c", "ua", "N", Some(1_700_000_000_000));
         assert!(tauri::async_runtime::block_on(sync_with(call, "u", body)).is_err());
         assert_eq!(*n.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_lost_reply_is_retried_in_a_push() {
+        let fake = Fake::default();
+        fake.fail_once("/contents/check", BoardError::new(200, "network", "x"));
+        run(&fake, &[orig(1, "A", "a")], |_, _| {}).unwrap();
+        assert_eq!(fake.count("/contents/check"), 2);
+    }
+
+    #[test]
+    fn an_empty_list_is_refused_before_any_request() {
+        let fake = Fake::default();
+        let error = run(&fake, &[], |_, _| {}).unwrap_err();
+        assert_eq!(error.code, "no_chapters");
+        assert_eq!(
+            error.message,
+            "Folder không có chương nào để đẩy lên server"
+        );
+        assert!(fake.paths().is_empty());
+    }
+
+    #[test]
+    fn conflict_then_missing_contents_then_success() {
+        let fake = Fake::default();
+        fake.fail_once("/originals", BoardError::new(409, "conflict", "x"));
+        fake.fail_once("/originals", BoardError::new(400, "missing_contents", "x"));
+        let result = run(&fake, &[orig(1, "A", "a")], |_, _| {}).unwrap();
+        assert_eq!(result.story["id"], 7);
+        assert_eq!(fake.count("/contents/check"), 2);
+        assert_eq!(fake.count("/originals"), 3);
+    }
+
+    #[test]
+    fn only_pause_and_resume_make_a_path() {
+        assert_eq!(action_path(5, "pause").unwrap(), "/api/stories/5/pause");
+        assert_eq!(action_path(5, "resume").unwrap(), "/api/stories/5/resume");
+        for bad in ["", "delete", "pause/../x", "Pause"] {
+            assert_eq!(action_path(5, bad).unwrap_err().code, "bad_action");
+        }
+    }
+
+    #[test]
+    fn a_redirect_is_an_error_and_is_not_followed() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let first = TcpListener::bind("127.0.0.1:0").unwrap();
+        let location = format!("http://{}/stolen", target.local_addr().unwrap());
+        let origin = format!("http://{}", first.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = first.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let _ = conn.read(&mut buf);
+            let body = r#"{"data":{"id":1}}"#;
+            let reply = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                location,
+                body.len(),
+                body
+            );
+            conn.write_all(reply.as_bytes()).unwrap();
+        });
+        let error = tauri::async_runtime::block_on(call_at(
+            &origin,
+            Method::PUT,
+            "/api/accounts/u",
+            "key",
+            Some(&json!({"cookie":"secret"})),
+        ))
+        .unwrap_err();
+        server.join().unwrap();
+        assert_eq!(error.code, "bad_response");
+        assert_eq!(error.status, 307);
+        assert!(
+            target.accept().is_err(),
+            "the redirect target got a request"
+        );
     }
 }
