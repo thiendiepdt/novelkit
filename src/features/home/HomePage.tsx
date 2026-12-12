@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { isTauri } from '@/shared/utils/platform';
 import { Tooltip } from '@/shared/components';
-import { FileText, Scissors, Upload, Sparkles, ArrowRight } from 'lucide-react';
+import { CircleHelp, FileText, Scissors, Upload, Sparkles, ArrowRight } from 'lucide-react';
 interface Tool {
   id: string;
   icon: React.ReactNode;
@@ -11,6 +11,8 @@ interface Tool {
   tooltip: string;
   badge?: string;
   desktopOnly?: boolean;
+  /** Words of the link at the bottom of the card. */
+  action?: string;
 }
 
 const tools: Tool[] = [
@@ -41,6 +43,15 @@ const tools: Tool[] = [
     tooltip: 'Đăng chương hàng loạt lên TTC và đồng bộ từ folder trong máy.',
     badge: 'Desktop',
     desktopOnly: true,
+  },
+  {
+    id: 'guide',
+    icon: <CircleHelp size={36} strokeWidth={1.5} />,
+    name: 'Hướng dẫn',
+    description: 'Cách dùng từng phần của app, có sơ đồ và ví dụ. Người mới nên đọc trước.',
+    path: '/huong-dan',
+    tooltip: 'Hướng dẫn sử dụng có hình minh họa',
+    action: 'Đọc hướng dẫn',
   },
 ];
 
@@ -87,7 +98,7 @@ export default function HomePage() {
                 {tool.description}
               </p>
               <div className="mt-4 flex items-center gap-1.5 text-xs text-text-dim group-hover:text-gold transition-colors duration-300">
-                <span>Mở tool</span>
+                <span>{tool.action ?? 'Mở tool'}</span>
                 <ArrowRight size={14} className="group-hover:translate-x-1 transition-transform duration-300" />
               </div>
             </Link>

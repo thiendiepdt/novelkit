@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { Home, FileText, Scissors, Upload, Download } from 'lucide-react';
+import { CircleHelp, Home, FileText, Scissors, Upload, Download } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import logoUrl from '@/assets/logo.svg';
 
@@ -9,6 +9,7 @@ const navItems = [
   { id: 'chapter-splitter', icon: <Scissors size={20} />, path: '/chapter-splitter', title: 'Chia Chương' },
   { id: 'ttc-uploader', icon: <Upload size={20} />, path: '/ttc-uploader', title: 'TTC Uploader' },
   { id: 'downloads', icon: <Download size={20} />, path: '/downloads', title: 'Quản lý tải xuống' },
+  { id: 'guide', icon: <CircleHelp size={20} />, path: '/huong-dan', title: 'Hướng dẫn sử dụng' },
 ];
 
 export default function Sidebar() {
@@ -23,7 +24,8 @@ export default function Sidebar() {
       </Tooltip>
       <div className="w-7 h-px bg-border-main mb-1" />
       {navItems.map((item) => {
-        const isActive = location.pathname === item.path;
+        // A topic of the guide has its own address below /huong-dan.
+        const isActive = location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
         return (
           <Tooltip key={item.id} content={item.title} side="right">
             <Link

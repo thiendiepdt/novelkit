@@ -141,6 +141,14 @@ The app uses a **Warm Charcoal Xianxia** dark theme. All colors are defined as C
 
 ## Feature Modules — Deep Dive
 
+### Guide (`features/guide/`)
+
+**Purpose**: "Hướng dẫn" (`/huong-dan/:topic`, last icon of the sidebar, card on the home page): how to use the app, with pictures and examples, for people who are not technical.
+
+- `topics.ts` lists the topics in reading order; each is a component in `topics/`, made of the blocks in `components/blocks.tsx`. One colour per place in every picture: gold = this computer, purple = the update-board server, jade = TTC.
+- **A name the app shows is written `<Ui>Đưa lên server</Ui>`** (a status: `<Badge>`). `GuidePage.test.tsx` fails when such a name is no longer found in the source of the app: rename a button, then fix the guide.
+- The numbers of the pictures are in `examples.ts` and `boardPace.ts`; `examples.test.ts` runs them through the real splitter, VIP rules and server pace. A change of behaviour that a topic describes changes the topic too.
+
 ### Text Formatter (`features/text-formatter/`)
 
 **Purpose**: Clean and normalize novel text.

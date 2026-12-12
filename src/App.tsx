@@ -7,6 +7,7 @@ import TextFormatterPage from '@/features/text-formatter/TextFormatterPage';
 import ChapterSplitterPage from '@/features/chapter-splitter/ChapterSplitterPage';
 import TtcUploaderPage from '@/features/ttc-uploader/TtcUploaderPage';
 import DownloadsPage from '@/features/downloads/DownloadsPage';
+import GuidePage from '@/features/guide/GuidePage';
 import { DownloadQueueProvider } from '@/shared/context/DownloadQueueContext';
 import { UploadQueueProvider } from '@/shared/context/UploadQueueContext';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
@@ -52,6 +53,7 @@ function App() {
       <Route path="/chapter-splitter" element={<ChapterSplitterPage />} />
       <Route path="/ttc-uploader" element={<TtcUploaderPage />} />
       <Route path="/downloads" element={<DownloadsPage />} />
+      <Route path="/huong-dan/:topic?" element={<GuidePage />} />
     </Routes>
   );
 

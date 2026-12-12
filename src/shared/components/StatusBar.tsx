@@ -9,7 +9,7 @@ const routeNames: Record<string, string> = {
 
 export default function StatusBar() {
   const location = useLocation();
-  const currentRouteName = routeNames[location.pathname] || 'NovelKit';
+  const currentRouteName = location.pathname.startsWith('/huong-dan') ? 'Hướng dẫn' : routeNames[location.pathname] || 'NovelKit';
 
   return (
     <div className="h-6 bg-bg-card border-t border-border-main flex items-center justify-between px-3 text-[10px] text-text-dim flex-shrink-0 z-20">
