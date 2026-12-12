@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { describeStory } from '@/features/ttc-uploader/board/format';
+import { formatWindows, parseWindows, upcomingTurns } from '@/features/ttc-uploader/board/schedule';
 import type { StorySettings, StoryView } from '@/features/ttc-uploader/board/types';
 import { ABANDON_DAYS as APP_ABANDON_DAYS, DEFAULT_REUP_FROM_DAYS } from '@/features/ttc-uploader/utils/abandon';
 import { applyChapterPrices, parseLocalChapters } from '@/features/ttc-uploader/utils/localChapters';
 import { boardPace } from './boardPace';
-import { ABANDON_DAYS, MAX_WORDS, MIN_WORDS, REUP_FROM_DAYS, SORT_EXAMPLES, SPLIT_EXAMPLES, VIP_EXAMPLE } from './examples';
+import { ABANDON_DAYS, MAX_WORDS, MIN_WORDS, REUP_FROM_DAYS, SCHEDULE_EXAMPLE, SORT_EXAMPLES, SPLIT_EXAMPLES, VIP_EXAMPLE } from './examples';
 
 describe('the numbers of the pictures are what the app does', () => {
   it.each(SPLIT_EXAMPLES)('cuts a chapter of $total words into $parts', ({ total, parts }) => {
@@ -38,6 +39,16 @@ describe('the numbers of the pictures are what the app does', () => {
     expect(priced.map((c) => c.price === VIP_EXAMPLE.price)).toEqual(VIP_EXAMPLE.chapters.map((c) => c.vip));
   });
 
+  it('posts twice a day within two windows', () => {
+    const { gapMinutes, windows, days } = SCHEDULE_EXAMPLE;
+    const text = formatWindows(windows.map(({ from, to }) => ({ from: from * 60, to: to * 60 })));
+    const midnight = Date.parse('2026-12-12T00:00:00+07:00');
+    const turns = upcomingTurns({ turnGapMinutes: gapMinutes, windows: parseWindows(text)! }, null, midnight, days.flat().length);
+    expect(turns.map((at) => new Date(at + 7 * 3_600_000).toISOString().slice(0, 16))).toEqual(
+      days.flatMap((times, i) => times.map((time) => `2026-12-${12 + i}T${time}`)),
+    );
+  });
+
   it('knows when a story is abandoned', () => {
     expect([ABANDON_DAYS, REUP_FROM_DAYS]).toEqual([APP_ABANDON_DAYS, DEFAULT_REUP_FROM_DAYS]);
   });
@@ -65,7 +76,7 @@ describe('boardPace', () => {
     const pace = boardPace(300, 100, 4);
     const story = {
       status: 'running', accountStatus: 'ok', originalsOnTtc: pace.first, originalsTotal: 300, nextTurnAt: null, lastBoardPostAt: null,
-      settings: { initialBatch: 100, perTurn: 4 } as StorySettings,
+      settings: { initialBatch: 100, perTurn: 4, turnGapMinutes: 725, postWindows: '' } as StorySettings,
     } as StoryView;
     expect(describeStory(story, 0)).toContain(`khoảng ${pace.days} ngày`);
   });

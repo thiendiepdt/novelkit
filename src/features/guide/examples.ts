@@ -59,3 +59,20 @@ export const SORT_EXAMPLES: {
     right: 'file',
   },
 ];
+
+/** Two posts a day within two windows, on the first days. */
+export const SCHEDULE_EXAMPLE = {
+  gapMinutes: 725,
+  windows: [
+    { from: 7, to: 10 },
+    { from: 19, to: 22 },
+  ],
+  days: [
+    ['07:00', '19:05'],
+    ['07:10', '19:15'],
+    ['07:20', '19:25'],
+  ],
+};
+
+/** A chapter that arrives while a story has less than its first batch on TTC goes up at once. */
+export const FIRST_BATCH_EXAMPLE = { initialBatch: 100, onTtc: 54 };

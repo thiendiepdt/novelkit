@@ -81,7 +81,7 @@ export function FaqTopic() {
             ['Upload, đăng', 'Đưa chương từ máy lên TTC'],
             ['Đẩy', 'Gửi chương từ máy lên server nổi bảng, chưa lên TTC ngay'],
             ['Ghi đè', 'Thay bản đang có trên TTC bằng bản mới'],
-            ['Lượt', 'Một lần server đăng chương cho một truyện, cách nhau 12 giờ'],
+            ['Lượt', 'Một lần server đăng chương cho một truyện, thường cách nhau hơn 12 giờ'],
             ['Server', 'Máy tính chạy cả ngày đêm, đăng chương thay cho máy bạn'],
             ['API key', 'Mã riêng của bạn để dùng server nổi bảng. Giữ kín như mật khẩu'],
             ['Phiên đăng nhập', 'Dấu hiệu cho TTC biết bạn đã đăng nhập. Hết hạn thì phải đăng nhập lại'],

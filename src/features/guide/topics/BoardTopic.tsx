@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { CloudUpload, Power, Trophy } from 'lucide-react';
-import { Actor, Arrow, Example, Figure, Flow, Note, Section, Step, Steps, TopicLink, Ui } from '../components/blocks';
+import { Actor, Arrow, Example, Figure, Flow, Note, Section, Step, Steps, Table, TopicLink, Ui } from '../components/blocks';
 import { boardPace, TURN_HOURS } from '../boardPace';
+import { FIRST_BATCH_EXAMPLE, SCHEDULE_EXAMPLE } from '../examples';
 
 const HALF_DAYS = Array.from({ length: 14 }, (_, i) => i);
 
@@ -24,6 +25,36 @@ function Week({ name, on }: { name: string; on: (slot: number) => boolean }) {
           >
             {on(slot) && <Trophy size={14} />}
           </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Where a time of the day, "07:10", is on a bar of 24 hours, in percent. */
+const onDay = (time: string) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  return ((hours + minutes / 60) / 24) * 100;
+};
+const hourText = (hour: number) => `${String(hour).padStart(2, '0')}:00`;
+
+/** A day as a bar, its windows in green and a cup where the story is posted. */
+function Day({ name, times }: { name: string; times: string[] }) {
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+      <span className="w-40 shrink-0 text-sm text-text-primary">
+        {name} <span className="text-xs text-text-secondary">{times.join(' và ')}</span>
+      </span>
+      <div role="img" aria-label={`${name}: đăng lúc ${times.join(' và ')}`} className="relative h-9 flex-1 rounded border border-border-main bg-bg-card-hover">
+        {SCHEDULE_EXAMPLE.windows.map(({ from, to }) => (
+          <span
+            key={from}
+            className="absolute inset-y-0 border-x border-jade/40 bg-jade/20"
+            style={{ left: `${(from / 24) * 100}%`, width: `${((to - from) / 24) * 100}%` }}
+          />
+        ))}
+        {times.map((time) => (
+          <Trophy key={time} size={14} className="absolute top-1/2 -translate-y-1/2 text-jade" style={{ left: `calc(${onDay(time)}% + 2px)` }} />
         ))}
       </div>
     </div>
@@ -146,6 +177,40 @@ export function BoardTopic() {
             Các số ở đây đếm theo chương trong folder. Nếu một chương dài được chia làm 3 phần thì mỗi lượt 1 chương sẽ thành 3 chương trên TTC.
           </p>
         </Example>
+      </Section>
+
+      <Section title="Chọn giờ đăng">
+        <p>
+          Không chỉnh gì thì server cứ hơn {TURN_HOURS} giờ đăng một lượt, rơi vào giờ nào cũng được. Muốn truyện lên bảng lúc đông độc giả thì đặt thêm
+          khung giờ: bấm <Ui>Thêm khung giờ</Ui>, chọn giờ, rồi bấm <Ui>Lưu lên server</Ui>.
+        </p>
+        <Figure
+          caption={`Vùng xanh là khung giờ ${SCHEDULE_EXAMPLE.windows.map((w) => `${hourText(w.from)}–${hourText(w.to)}`).join(' và ')}, chiếc cúp là lúc đăng. Hai khung lệch nhau ${TURN_HOURS} giờ thì mỗi ngày lên bảng đủ 2 lần; chỉ một khung thì mỗi ngày 1 lần.`}
+        >
+          <div className="flex flex-col gap-3">
+            {SCHEDULE_EXAMPLE.days.map((times, i) => (
+              <Day key={times[0]} name={`Ngày ${i + 1}`} times={times} />
+            ))}
+          </div>
+        </Figure>
+        <p>Giờ đăng trễ dần vài phút mỗi ngày là bình thường, vì hai lượt phải cách nhau hơn {TURN_HOURS} giờ. Khung rộng 3 tiếng trở lên là thoải mái.</p>
+        <Table
+          head={['Chỉnh gì', 'Để làm gì', 'Ở đâu']}
+          rows={[
+            [<Ui>Khung giờ</Ui>, 'Chỉ đăng trong những giờ này', 'Trang của truyện, dưới Cách đăng'],
+            [<Ui>Cách nhau</Ui>, 'Hai lượt của một truyện cách nhau bao lâu', 'Trang của truyện, dưới Cách đăng'],
+            ['Các truyện cách nhau … phút', 'Nhiều truyện không lên bảng cùng một lúc, đè lên nhau', 'Nút Nổi bảng ở danh sách truyện, riêng cho từng tài khoản TTC'],
+          ]}
+        />
+        <Note kind="warn">
+          Đặt <Ui>Cách nhau</Ui> dưới {TURN_HOURS} giờ thì chương ra nhanh hơn, nhưng truyện không lên bảng nhiều hơn: TTC chỉ tính một lần trong{' '}
+          {TURN_HOURS} giờ.
+        </Note>
+        <Note>
+          <Ui>Đợt đầu</Ui> luôn lên ngay, không chờ khung giờ. Truyện mới có {FIRST_BATCH_EXAMPLE.onTtc} chương trên TTC mà để Đợt đầu là{' '}
+          {FIRST_BATCH_EXAMPLE.initialBatch} thì chương gửi thêm cũng lên ngay. Muốn chúng lên từng lượt thì giảm Đợt đầu xuống{' '}
+          {FIRST_BATCH_EXAMPLE.onTtc} hoặc thấp hơn.
+        </Note>
       </Section>
 
       <Section title="Cần nhớ">
