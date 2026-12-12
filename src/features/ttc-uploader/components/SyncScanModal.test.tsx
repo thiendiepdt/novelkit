@@ -39,6 +39,7 @@ describe('SyncScanModal', () => {
   });
 
   beforeEach(() => {
+    localStorage.clear();
     h.enqueue.mockClear();
     h.enqueue.mockImplementation((ids: number[]) => ({ uploads: ids.length, pushes: 0, locked: 0 }));
     h.serverJobs = {};
@@ -86,6 +87,19 @@ describe('SyncScanModal', () => {
     expect(h.enqueue).toHaveBeenCalledWith([2]);
   });
 
+  it('does not preselect a story that was dripping until its notice is dismissed: all the rest would go up at once', () => {
+    localStorage.setItem('nk_ttc_drip', JSON.stringify({ plans: [{ bookId: 1, bookTitle: 'Truyện 1', account: 'me' }] }));
+    render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+    const box = (title: string) => screen.getByLabelText<HTMLInputElement>(`Upload: ${title}`);
+    expect([box('Truyện 1').checked, box('Truyện 5').checked]).toEqual([false, true]);
+    expect(screen.getByText(/Trước đây đăng nhỏ giọt/).closest('li')!.textContent).toContain('Truyện 1');
+    expect(screen.getAllByText(/Trước đây đăng nhỏ giọt/)).toHaveLength(1);
+    // Still the user's choice.
+    fireEvent.click(box('Truyện 1'));
+    fireEvent.click(tab(/^Upload/));
+    expect(h.enqueue).toHaveBeenCalledWith([1, 5]);
+  });
+
   describe('stories on the server', () => {
     beforeEach(() => {
       h.rows = [
@@ -103,6 +117,13 @@ describe('SyncScanModal', () => {
       expect(screen.getByText('Đẩy lên server: 3 chương TTC chưa có')).toBeTruthy();
       expect((screen.getByLabelText('Đẩy lên server: Truyện 6') as HTMLInputElement).checked).toBe(true);
       expect(tab(/^Upload/).textContent).toContain('Upload / đẩy (2)');
+    });
+
+    it('preselects the push of a story that was dripping: the server keeps its own pace', () => {
+      localStorage.setItem('nk_ttc_drip', JSON.stringify({ plans: [{ bookId: 6, bookTitle: 'Truyện 6', account: 'me' }] }));
+      render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+      expect(screen.getByLabelText<HTMLInputElement>('Đẩy lên server: Truyện 6').checked).toBe(true);
+      expect(screen.queryByText(/Trước đây đăng nhỏ giọt/)).toBeNull();
     });
 
     it('lists a push that overwrites or loses chapters under "Chưa đồng bộ", not preselected, and says what is lost', () => {

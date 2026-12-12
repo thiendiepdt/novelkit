@@ -53,14 +53,17 @@ describe('EndedDripNotice', () => {
       plan(9, { status: 'error' }),
       // TTC ahead of the folder
       plan(10, { ttcChapters: 12, localChapters: 10 }),
+      // Not a number when it was saved
+      plan(11, { ttcChapters: null, localChapters: null }),
     );
     show();
-    expect(screen.getByText(/4 truyện dưới đây không còn tự đăng chương/)).toBeTruthy();
+    expect(screen.getByText(/5 truyện dưới đây không còn tự đăng chương/)).toBeTruthy();
     expect(rows()).toEqual([
       expect.stringContaining('Truyện 7 · đã đăng 120/300 chương'),
       expect.stringContaining('Truyện 8 · TTC có 40 chương'),
       expect.stringContaining('Truyện 9 · chưa rõ đã đăng tới đâu'),
       expect.stringContaining('Truyện 10 · đã đăng 10/10 chương'),
+      expect.stringContaining('Truyện 11 · chưa rõ đã đăng tới đâu'),
     ]);
   });
 
@@ -79,11 +82,26 @@ describe('EndedDripNotice', () => {
     expect(openButtons().map((b) => [b.textContent, b.disabled])).toEqual([['Đang mở...', true], ['Mở truyện', false]]);
   });
 
-  it('says which stories are on the server by now', () => {
+  it('says which stories are on the server by now, and counts only the others', () => {
     save(plan(7), plan(8));
+    show({ locked: [7] }).unmount();
     show({ locked: [7] });
     expect(rows()[0]).toContain('Đã qua server');
     expect(rows()[1]).not.toContain('Đã qua server');
+    expect(screen.getByText(/1 truyện dưới đây không còn tự đăng chương/)).toBeTruthy();
+  });
+
+  it('only asks to be dismissed once every story is on the server', () => {
+    save(plan(7), plan(8));
+    show({ locked: [7, 8] });
+    expect(screen.getByText(/đều đã qua server/)).toBeTruthy();
+    expect(screen.queryByText(/không còn tự đăng chương/)).toBeNull();
+  });
+
+  it('warns that the other ways post all the rest at once', () => {
+    save(plan(7));
+    show();
+    expect(screen.getByText(/“Đăng ngay” và “Quét chương mới” đăng hết phần còn lại một lượt/)).toBeTruthy();
   });
 
   it('stays until dismissed, then never comes back', () => {
@@ -98,16 +116,35 @@ describe('EndedDripNotice', () => {
 });
 
 describe('EndedDripReminder', () => {
+  const start = (locked: number[] = []) =>
+    render(
+      <StrictMode>
+        <BoardContext.Provider
+          value={{ engine: { lockReason: (id: number) => (locked.includes(id) ? 'trên server' : null) } as unknown as BoardEngine, snapshot: null }}
+        >
+          <EndedDripReminder />
+        </BoardContext.Provider>
+      </StrictMode>,
+    );
+
   it('sends one desktop notification per start of the app while the notice was not dismissed', () => {
     save(plan(7), plan(8));
-    render(<StrictMode><EndedDripReminder /></StrictMode>);
+    start();
     expect(notifyUser).toHaveBeenCalledTimes(1);
     expect(notifyUser.mock.calls[0][1]).toContain('2 truyện');
+    start([7]);
+    expect(notifyUser).toHaveBeenCalledTimes(2);
+    expect(notifyUser.mock.calls[1][1]).toContain('1 truyện');
   });
 
-  it('is quiet without a plan', () => {
+  it('is quiet without a plan, once dismissed, and when every story is on the server', () => {
     save();
-    render(<EndedDripReminder />);
+    start();
+    save(plan(7));
+    start([7]);
+    show();
+    fireEvent.click(screen.getByRole('button', { name: 'Đã hiểu' }));
+    start();
     expect(notifyUser).not.toHaveBeenCalled();
   });
 });

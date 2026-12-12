@@ -38,7 +38,8 @@ export function dismissEndedDrips(): void {
 
 /** How far a story got, at the last look. */
 export function endedDripProgress({ ttcChapters, localChapters }: EndedDrip): string {
-  if (ttcChapters === undefined) return 'chưa rõ đã đăng tới đâu';
-  if (localChapters === undefined) return `TTC có ${ttcChapters} chương`;
+  // Not typed by the saved file: JSON turns a number that is none into null.
+  if (typeof ttcChapters !== 'number') return 'chưa rõ đã đăng tới đâu';
+  if (typeof localChapters !== 'number') return `TTC có ${ttcChapters} chương`;
   return `đã đăng ${Math.min(ttcChapters, localChapters)}/${localChapters} chương`;
 }

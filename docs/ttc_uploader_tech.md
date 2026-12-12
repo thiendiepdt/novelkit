@@ -520,7 +520,7 @@ Pausing or removing a story also stops a run of the server that is posting it: t
 
 ### What came before: the drip from this machine
 
-Versions 1.5 to 1.8 had "Nổi trên bảng cập nhật": a scheduler in the app posted one chapter of one story every few minutes, only while NovelKit was open and without an API key. The server replaced it. Its plans stay in the user data store (`nk_ttc_drip`) and nothing runs them: `EndedDripNotice` lists them above the book list (how far each got, "Mở truyện", "Đã qua server" for a locked one) and `EndedDripReminder` (App, desktop) sends one desktop notification per start, until "Đã hiểu" removes the key. Nothing is moved to the server by itself: it needs a key, and a pace chosen per story. "Quét chương mới" treats these stories like any other, so it uploads all their remaining chapters at once.
+Versions 1.5 to 1.8 had "Nổi trên bảng cập nhật": a scheduler in the app posted one chapter of one story every few minutes, only while NovelKit was open and without an API key. The server replaced it. Its plans stay in the user data store (`nk_ttc_drip`) and nothing runs them: `EndedDripNotice` lists them above the book list (how far each got, "Mở truyện", "Đã qua server" for a locked one) and `EndedDripReminder` (App, desktop) sends one desktop notification per start (stories locked by the server are not counted), until "Đã hiểu" removes the key. Nothing is moved to the server by itself: it needs a key, and a pace chosen per story. "Quét chương mới" uploads all the remaining chapters of such a story at once, so until the notice is dismissed it does not preselect it and says why.
 
 ### Settings: three copies
 

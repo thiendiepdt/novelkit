@@ -3,6 +3,7 @@ import { ListOrdered, Loader2, RefreshCw, ScanSearch, Upload } from 'lucide-reac
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
 import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import { useSyncScan, type EnqueueResult, type ServerJob, type SyncRow, type SyncRowState } from '../hooks/useSyncScan';
+import { loadEndedDrips } from '../utils/endedDrips';
 import type { TtcStory } from '../types';
 
 interface SyncScanModalProps {
@@ -47,9 +48,6 @@ const hasUpload = (row: SyncRow) => row.state.kind === 'new' || row.state.kind =
 const FILTER_OF: Partial<Record<SyncRow['state']['kind'], SyncFilter>> = { 'server-new': 'new', 'server-changed': 'changed' };
 const inFilter = (row: SyncRow, filter: SyncFilter) =>
   filter === 'all' || (FILTER_OF[row.state.kind] ?? row.state.kind) === filter;
-/** Only the stories with just new chapters are preselected. */
-const preselected = (row: SyncRow) => row.state.kind === 'new' || row.state.kind === 'server-new';
-
 /** What pressing the button did, in words; not a success when nothing was queued. */
 function noticeOf({ uploads, pushes, locked }: EnqueueResult): { text: string; ok: boolean } {
   const parts: string[] = [];
@@ -74,6 +72,12 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
   const [picked, setPicked] = useState<Record<number, boolean>>({});
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [filter, setFilter] = useState<SyncFilter>('all');
+  // Stories that were posted bit by bit from this machine, until their notice is dismissed: one press
+  // here would post all the rest at once, which cannot be undone.
+  const [endedDrips] = useState(() => new Set(loadEndedDrips().map(d => d.bookId)));
+  const wasDripping = (row: SyncRow) => row.state.kind === 'new' && endedDrips.has(row.book.id);
+  /** Only the stories with just new chapters are preselected. */
+  const preselected = (row: SyncRow) => (row.state.kind === 'new' && !wasDripping(row)) || row.state.kind === 'server-new';
 
   useEffect(() => {
     runScan();
@@ -292,6 +296,11 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                       <p className="text-xs text-gold font-semibold mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
                         {state.options.chapters.length} chương mới: chương {state.from}
                         {state.to !== state.from && `–${state.to}`}
+                      </p>
+                    )}
+                    {wasDripping(row) && (
+                      <p className="text-xs text-text-dim mt-0.5">
+                        Trước đây đăng nhỏ giọt nên không được chọn sẵn: upload ở đây là đăng hết các chương này một lượt
                       </p>
                     )}
                     {state.kind === 'server-new' && (
