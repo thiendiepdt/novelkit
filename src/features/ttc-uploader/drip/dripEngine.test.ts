@@ -24,6 +24,7 @@ function makeWorld() {
   let jobOutcome: (job: { options: UploadOptions }) => UploadJobOutcome = () => ({ status: 'done' });
   let busy = false;
   let fetchError: string | null = null;
+  const onServer = new Set<number>();
   const scheduled: number[] = [];
 
   const apply = (options: UploadOptions) => {
@@ -59,6 +60,7 @@ function makeWorld() {
       if (fetchError) throw new Error(fetchError);
       return [...(ttc[bookId] ?? [])];
     },
+    onServer: (bookId) => onServer.has(bookId),
     queueBusy: () => busy,
     enqueue: (options, title) => {
       const id = `job-${jobs.length + 1}`;
@@ -83,6 +85,7 @@ function makeWorld() {
   return {
     deps,
     scheduled,
+    onServer,
     folders,
     ttc,
     jobs,
@@ -283,6 +286,30 @@ describe('DripEngine', () => {
     await engine.tick();
     expect(engine.plan(9)).toMatchObject({ status: 'error', lastError: 'Chưa chọn folder cho truyện này' });
     expect(world.jobs).toHaveLength(0);
+  });
+
+  it('stops the plan of a story that is published by the server, and posts nothing', async () => {
+    world.folders[1] = range(1, 10);
+    world.folders[2] = range(1, 10);
+    world.onServer.add(1);
+    const readFolder = vi.spyOn(world.deps, 'readFolder');
+    const enqueue = vi.spyOn(world.deps, 'enqueue');
+    engine.startPlan({ bookId: 1, bookTitle: 'A', account: 'me', initialBatch: 5 });
+    await engine.tick();
+    const lastError = 'Truyện đang được đăng qua server nổi bảng';
+    expect(engine.plan(1)).toMatchObject({ status: 'error', lastError });
+    expect(world.deps.notify).toHaveBeenCalledWith('Nổi bảng đã dừng', `“A”: ${lastError}`);
+    expect(readFolder).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+
+    // The others go on, and so does this one once the server has let go of it.
+    engine.startPlan({ bookId: 2, bookTitle: 'B', account: 'me', initialBatch: 5 });
+    await engine.tick();
+    expect(posted(world)).toEqual([[2, 1, 5]]);
+    world.onServer.clear();
+    engine.resume(1);
+    await engine.tick();
+    expect(posted(world).at(-1)).toEqual([1, 1, 5]);
   });
 
   it('saves the plans and the interval', () => {

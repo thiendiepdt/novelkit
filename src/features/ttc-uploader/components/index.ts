@@ -18,5 +18,6 @@ export { ResyncComparisonTable } from './ResyncComparisonTable';
 export { AbandonCheckModal } from './AbandonCheckModal';
 export { DripBookControls } from './DripBookControls';
 export { DripModal } from './DripModal';
+export { BoardBookControls } from './BoardBookControls';
 export { MeoTruyenModal } from './MeoTruyenModal';
 export { MeoResyncModal } from './MeoResyncModal';

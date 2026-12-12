@@ -5,6 +5,7 @@ import { useSettingsContext } from '@/features/settings/context/SettingsContext'
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
 import { storeGet, storeSet } from '@/shared/utils/persistentStore';
 import { notifyUser } from '@/shared/utils/notify';
+import { useBoard } from '../board';
 import { createChapterParser, type ChapterParser } from '../utils/chapterParser';
 import { fetchAllChapters } from '../utils/ttcLists';
 import { DripContext } from './dripContextDefs';
@@ -12,16 +13,18 @@ import { DRIP_STORE_KEY, DripEngine } from './dripEngine';
 
 /**
  * Runs the "Nổi trên bảng cập nhật" scheduler for the whole app (desktop), whatever page is
- * open, for the plans of every account. Uploads go through the upload queue.
+ * open, for the plans of every account. Uploads go through the upload queue. Sits inside
+ * `BoardProvider`, which knows the stories that the server publishes.
  */
 export function DripProvider({ children }: { children: ReactNode }) {
   const { getSettingsForBook, bookSettings } = useSettingsContext();
   const queue = useUploadQueueContext();
+  const { engine: board } = useBoard();
 
   // The engine outlives renders: it reads the current settings and queue through a ref.
-  const live = useRef({ getSettingsForBook, bookSettings, queue });
+  const live = useRef({ getSettingsForBook, bookSettings, queue, board });
   useEffect(() => {
-    live.current = { getSettingsForBook, bookSettings, queue };
+    live.current = { getSettingsForBook, bookSettings, queue, board };
   });
 
   const parserRef = useRef<ChapterParser | null>(null);
@@ -40,6 +43,8 @@ export function DripProvider({ children }: { children: ReactNode }) {
           return parserRef.current.allChapters(files, opts);
         },
         fetchRemote: (bookId, account) => fetchAllChapters(bookId, account),
+        // The lock, not the list: a story may be on the server without being in it.
+        onServer: (bookId) => (live.current.board?.lockReason(bookId) ?? null) !== null,
         queueBusy: () => live.current.queue.jobs.some((j) => j.status === 'pending' || j.status === 'uploading'),
         enqueue: (options, title) => live.current.queue.addJob(options, title, { silent: true }),
         waitForJob: (jobId) => live.current.queue.waitForJob(jobId),

@@ -1,0 +1,117 @@
+import { describe, it, expect } from 'vitest';
+import { boardStatus, describeChanges, nextTurnText, riskTexts, storyPage } from './format';
+import type { StorySettings, StoryView } from './types';
+
+const SETTINGS: StorySettings = {
+  enableSplit: true,
+  maxWords: 1700,
+  minWords: 1000,
+  roundUp: false,
+  splitFromChapter: 1,
+  skipChapters: 0,
+  chapterPrice: 0,
+  vipFromChapter: 51,
+  vipMinWords: 1450,
+  unlockTimer: '',
+  initialBatch: 100,
+  perTurn: 1,
+};
+
+const story = (patch: Partial<StoryView> = {}): StoryView => ({
+  id: 12,
+  title: 'Truyện A',
+  ttcBookId: 7,
+  account: 'u',
+  accountStatus: 'ok',
+  status: 'running',
+  settings: SETTINGS,
+  nextTurnAt: null,
+  lastBoardPostAt: null,
+  ttcLastChapter: 0,
+  originalsOnTtc: 0,
+  originalsTotal: 0,
+  partsTotal: 0,
+  partsStale: false,
+  lastError: null,
+  failCount: 0,
+  ...patch,
+});
+
+describe('boardStatus', () => {
+  it.each<[StoryView['status'], string, string]>([
+    ['running', 'Đang chạy', 'text-jade'],
+    ['paused', 'Tạm dừng', 'text-text-secondary'],
+    ['error', 'Lỗi', 'text-crimson'],
+    ['caught_up', 'Hết chương', 'text-text-secondary'],
+  ])('%s → %s', (status, text, color) => {
+    const shown = boardStatus(story({ status }));
+    expect(shown.text).toBe(text);
+    expect(shown.className.split(' ')).toContain(color);
+    // Whatever the story does, it waits for its account.
+    const waiting = boardStatus(story({ status, accountStatus: 'needs_login' }));
+    expect(waiting.text).toBe('Cần đăng nhập lại');
+    expect(waiting.className.split(' ')).toContain('text-crimson');
+  });
+});
+
+describe('nextTurnText', () => {
+  const at = Date.UTC(2026, 11, 12, 13, 15);
+
+  it('shows the hour and the day in Vietnam', () => {
+    expect(nextTurnText(story({ nextTurnAt: at }), at - 1)).toBe('20:15 12/12');
+    // 17:30 UTC is already the next day there.
+    expect(nextTurnText(story({ nextTurnAt: Date.UTC(2026, 11, 31, 17, 30) }), at)).toBe('00:30 01/01');
+  });
+
+  it('says that the turn has come', () => {
+    expect(nextTurnText(story({ nextTurnAt: at }), at)).toBe('Sắp đăng');
+    expect(nextTurnText(story({ nextTurnAt: at }), at + 1)).toBe('Sắp đăng');
+  });
+
+  it.each<[string, Partial<StoryView>]>([
+    ['paused', { status: 'paused' }],
+    ['in error', { status: 'error' }],
+    ['out of chapters', { status: 'caught_up' }],
+    ['waiting for a login', { accountStatus: 'needs_login' }],
+    ['without an hour yet', { nextTurnAt: null }],
+  ])('has no turn to show for a story %s', (_name, patch) => {
+    expect(nextTurnText(story({ nextTurnAt: at, ...patch }), at - 1)).toBe('—');
+    expect(nextTurnText(story({ nextTurnAt: at, ...patch }), at + 1)).toBe('—');
+  });
+});
+
+describe('storyPage', () => {
+  it('uses the id on the server, not the one of TTC', () => {
+    expect(storyPage(story())).toBe('https://ttc.vn-converter.org/truyen/12');
+  });
+});
+
+describe('describeChanges', () => {
+  it('names each field as the toolbar does, old value first', () => {
+    expect(describeChanges(SETTINGS, { maxWords: 1500, perTurn: 2 })).toBe('Max 1700 → 1500 · Mỗi lượt 1 → 2');
+  });
+
+  it('puts values that are no number in words', () => {
+    expect(describeChanges({ ...SETTINGS, unlockTimer: '8h' }, { enableSplit: false, roundUp: true, unlockTimer: '' })).toBe(
+      'Tự động chia bật → tắt · Round Up tắt → bật · Mở khóa 8 giờ → không',
+    );
+  });
+});
+
+describe('riskTexts', () => {
+  const overwrite = { from: 2, to: 5, local: 'Chương 2: Mới', remote: 'Chương 2: Cũ' };
+
+  it('says which chapters go and which are missing', () => {
+    expect(riskTexts({ overwrite, shrink: { from: 10, to: 6 } })).toEqual([
+      'Chương 2–5 trên TTC khác với folder và sẽ bị ghi đè',
+      'Folder chỉ có 6 chương, server đang giữ 10',
+    ]);
+    expect(riskTexts({ overwrite: { ...overwrite, from: 5 }, shrink: null })).toEqual([
+      'Chương 5 trên TTC khác với folder và sẽ bị ghi đè',
+    ]);
+  });
+
+  it('is empty when nothing is lost', () => {
+    expect(riskTexts({ overwrite: null, shrink: null })).toEqual([]);
+  });
+});

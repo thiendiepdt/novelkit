@@ -499,8 +499,12 @@ export class BoardEngine {
       if (this.version !== version) return 'stale';
       this.error = null;
       this.keyRefused = false;
-      this.state = { ...this.state, maybeOnServer: [] };
       this.setLists(lists.stories, lists.accounts);
+      // Only now: lists that could not be taken tell nothing about these stories.
+      if (this.state.maybeOnServer.length > 0) {
+        this.state = { ...this.state, maybeOnServer: [] };
+        this.save();
+      }
       this.refreshedAt = this.deps.now();
       this.emit();
 

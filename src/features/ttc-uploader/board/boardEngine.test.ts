@@ -1474,6 +1474,21 @@ describe('BoardEngine.launch: a story that may be on the server', () => {
     expect(world.state().maybeOnServer).toEqual([]);
   });
 
+  it('stays locked when the lists cannot be taken', async () => {
+    const world = makeWorld({ maybeOnServer: [7] });
+    // A story without settings: the answer looks like lists, and fails only once it is used.
+    const broken = { ...story(8), settings: undefined } as unknown as StoryView;
+    world.overview.mockResolvedValueOnce({ stories: [broken], accounts: [] });
+    const engine = world.start();
+    await engine.refresh();
+    expect(engine.getSnapshot()).toMatchObject({ stories: [], refreshedAt: null });
+    expect(engine.lockReason(7)).toBe(MAYBE);
+
+    await engine.refresh();
+    expect(engine.lockReason(7)).toBeNull();
+    expect(world.state().maybeOnServer).toEqual([]);
+  });
+
   it('does not believe a list that was asked for before the story was sent', async () => {
     const { world, engine } = await withoutStory();
     const digest = await confirmed(engine);

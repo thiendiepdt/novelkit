@@ -11,8 +11,11 @@ import { useMediaQuery } from '@/shared/hooks/useMediaQuery';
 /** Window height (px) up to which the toolbar offers to collapse its settings into one line. */
 const TOOLBAR_COLLAPSE_MAX_HEIGHT = 900;
 
-/** How the open story is published: all at once now, or dripped to stay on TTC's update board. */
-export type UploadMode = 'now' | 'drip';
+/**
+ * How the open story is published: all at once now, or bit by bit to stay on TTC's update board,
+ * from this machine (`drip`) or by the update-board server.
+ */
+export type UploadMode = 'now' | 'drip' | 'server';
 
 const UPLOAD_MODE_OPTIONS: { value: UploadMode; label: string; shortLabel: string; tooltip: string }[] = [
   { value: 'now', label: 'Đăng ngay', shortLabel: 'Đăng ngay', tooltip: 'Đăng các chương đã chọn ngay một lượt' },
@@ -21,6 +24,12 @@ const UPLOAD_MODE_OPTIONS: { value: UploadMode; label: string; shortLabel: strin
     label: 'Nổi trên bảng cập nhật',
     shortLabel: 'Nổi bảng',
     tooltip: 'Đăng một đợt đầu, rồi cứ vài phút đăng 1 chương, luân phiên giữa các truyện để truyện luôn nằm trên bảng chương mới',
+  },
+  {
+    value: 'server',
+    label: 'Nổi bảng qua server',
+    shortLabel: 'Qua server',
+    tooltip: 'Đưa truyện lên server, server tự đăng mỗi 12 giờ kể cả khi tắt máy',
   },
 ];
 
@@ -151,10 +160,10 @@ interface UploadToolbarProps {
   onRemoveJob: () => void;
   uploadMode: UploadMode;
   onUploadModeChange: (mode: UploadMode) => void;
-  /** Why the other mode cannot be chosen right now (only one is active per story), or null. */
+  /** Why the other modes cannot be chosen right now (only one is active per story), or null. */
   uploadModeLock: string | null;
-  /** Shown in place of the upload button in drip mode. */
-  dripControls: ReactNode;
+  /** Controls of the mode, shown in place of the upload button; not used in mode `now`. */
+  modeControls: ReactNode;
 }
 
 /**
@@ -205,9 +214,11 @@ export function UploadToolbar({
   uploadMode,
   onUploadModeChange,
   uploadModeLock,
-  dripControls,
+  modeControls,
 }: UploadToolbarProps) {
-  const drip = uploadMode === 'drip';
+  /** The mode has its own controls, and decides by itself which chapters go up. */
+  const managed = uploadMode !== 'now';
+  const server = uploadMode === 'server';
 
   // Collapsed: the settings (sort, skip, split, delay, VIP) hide behind a one-line summary and
   // both rows share one line. Offered only in a window up to TOOLBAR_COLLAPSE_MAX_HEIGHT tall
@@ -222,7 +233,8 @@ export function UploadToolbar({
     localSortMode === 'file' ? `Thứ tự file${fileFirstLineTitle ? ', dòng đầu = tên chương' : ''}` : 'Sắp theo tên chương',
     skipChapters > 0 ? `bỏ qua ${skipChapters} chương` : null,
     enableSplit ? `chia ${minWords}–${maxWords} chữ` : 'không tự chia',
-    `delay ${delayMs}ms`,
+    // The server keeps its own pace with TTC.
+    server ? null : `delay ${delayMs}ms`,
     chapterPrice > 0
       ? `VIP ${chapterPrice} hoa${vipFromChapter > 0 ? ` từ chương ${vipFromChapter}` : ''}${vipMinWords > 0 ? `, ≥ ${vipMinWords} chữ` : ''}${unlockTimer ? `, mở khóa sau ${unlockTimer}` : ''}`
       : 'miễn phí',
@@ -400,11 +412,12 @@ export function UploadToolbar({
         {canCollapse && !collapsed && chapters.length > 0 && collapseToggle}
       </div>
 
-      {/* Row 2: Upload — Sync mode, Delay, VIP, Upload button */}
-      {chapters.length > 0 && (
+      {/* Row 2: Upload — Sync mode, Delay, VIP, Upload button. A story on the server can be followed
+          and stopped without its folder, e.g. from another machine. */}
+      {(chapters.length > 0 || server) && (
         <div className={collapsed ? 'contents' : 'basis-full flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-border-main/50'}>
           {collapsed && <div className="h-5 w-px bg-border-main"></div>}
-          {/* Upload mode: only one of the two is active for a story */}
+          {/* Upload mode: only one of them is active for a story */}
           <div className="flex items-center gap-2">
             <label className="text-[11px] text-text-dim">Cách đăng:</label>
             <div className="flex gap-0.5" role="group" aria-label="Cách đăng">
@@ -434,7 +447,7 @@ export function UploadToolbar({
           <div className="h-5 w-px bg-border-main"></div>
 
           {/* Sync Mode */}
-          {!drip && (
+          {!managed && (
           <div className="flex items-center gap-2">
             <label className="text-[11px] text-text-dim">Chế độ:</label>
             <div className="flex gap-0.5">
@@ -458,7 +471,7 @@ export function UploadToolbar({
           )}
 
           {/* Range inputs (conditional) */}
-          {!drip && syncMode === 'range' && (
+          {!managed && syncMode === 'range' && (
             <div className="flex items-center gap-1.5">
               <label className="text-[11px] text-text-dim">Từ:</label>
               <Tooltip content="Chương bắt đầu của khoảng cần upload" side="bottom">
@@ -483,11 +496,12 @@ export function UploadToolbar({
             </div>
           )}
 
-          {!drip && !collapsed && <div className="h-5 w-px bg-border-main"></div>}
+          {!managed && !collapsed && <div className="h-5 w-px bg-border-main"></div>}
 
-          {/* Collapsed: one line naming the hidden settings */}
+          {/* Collapsed: one line naming the hidden settings. Cut short as far as it takes for all to stay
+              on one line at 1366px: the tooltip of the toggle has the whole of it. */}
           {collapsed && (
-            <span className="text-[11px] text-text-dim truncate flex-1 basis-24 min-w-0" title={settingsSummary}>
+            <span className="text-[11px] text-text-dim truncate flex-1 basis-8 min-w-0" title={settingsSummary}>
               {settingsSummary}
             </span>
           )}
@@ -495,6 +509,7 @@ export function UploadToolbar({
           {!collapsed && (
           <>
           {/* Delay */}
+          {!server && (
           <div className="flex items-center gap-1.5">
             <label className="text-[11px] text-text-dim whitespace-nowrap">Delay:</label>
             <Tooltip content="Thời gian chờ giữa mỗi lần đăng chương (ms) để tránh bị chặn" side="bottom">
@@ -508,6 +523,7 @@ export function UploadToolbar({
             </Tooltip>
             <span className="text-[10px] text-text-dim">ms</span>
           </div>
+          )}
 
           {/* VIP */}
           <div className="flex items-center gap-1.5">
@@ -571,14 +587,14 @@ export function UploadToolbar({
           </>
           )}
 
-          {/* Collapsed: the toggle ends the single line (in drip mode, before the drip controls' own row) */}
-          {collapsed && drip && collapseToggle}
+          {/* Collapsed: the toggle ends the single line (before the row of the mode's own controls, if any) */}
+          {collapsed && managed && collapseToggle}
 
-          {/* Drip controls replace the upload button */}
-          {drip && <div className="basis-full pt-2 border-t border-border-main/50">{dripControls}</div>}
+          {/* The controls of the mode replace the upload button */}
+          {managed && <div className="basis-full pt-2 border-t border-border-main/50">{modeControls}</div>}
 
           {/* Upload Button / Progress */}
-          {!drip && (
+          {!managed && (
           <div className={`ml-auto flex items-center ${collapsed ? 'min-w-[120px]' : 'min-w-[140px]'}`}>
             {progress.status === 'idle' ? (
               <button
@@ -637,7 +653,7 @@ export function UploadToolbar({
             )}
           </div>
           )}
-          {collapsed && !drip && collapseToggle}
+          {collapsed && !managed && collapseToggle}
         </div>
       )}
     </div>

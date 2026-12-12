@@ -81,7 +81,8 @@ export const boardClient = {
 
 export type BoardClient = typeof boardClient;
 
-const FIELD_LABELS: Record<string, string> = {
+/** Names of the settings, as the toolbar shows them. */
+export const FIELD_LABELS: Record<keyof StorySettings, string> = {
   enableSplit: 'Tự động chia',
   maxWords: 'Max',
   minWords: 'Min',
@@ -103,10 +104,11 @@ export function describeBoardError(e: unknown): string {
     return 'Server không nhận API key này (sai hoặc đã bị thu hồi). Kiểm tra ở Cài đặt → Server nổi bảng.';
   }
   const field = err.code === 'invalid_settings' && isRecord(err.details) ? err.details.field : undefined;
-  if (typeof field === 'string' && FIELD_LABELS[field]) {
+  const label = typeof field === 'string' ? (FIELD_LABELS as Record<string, string | undefined>)[field] : undefined;
+  if (typeof field === 'string' && label) {
     // The server's message starts with the raw field name: swap it for the toolbar label.
     const rest = err.message.startsWith(field) ? err.message.slice(field.length).trimStart() : err.message;
-    return `${FIELD_LABELS[field]}: ${rest}`;
+    return `${label}: ${rest}`;
   }
   return err.message;
 }

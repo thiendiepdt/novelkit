@@ -102,6 +102,8 @@ export interface DripDeps {
   readFolder: (folderPath: string) => Promise<ChapterFile[]>;
   parseChapters: (files: ChapterFile[], opts: LocalParseOptions) => Promise<ParsedChapter[]>;
   fetchRemote: (bookId: number, account: string) => Promise<TtcChapter[]>;
+  /** The update-board server publishes this story, or may do so: it must not be posted from here as well. */
+  onServer: (bookId: number) => boolean;
   /** Another upload is queued or running: the scheduler waits for it. */
   queueBusy: () => boolean;
   /** Queue an upload (silently) and return its job id. */
@@ -417,6 +419,8 @@ export class DripEngine {
   }
 
   private async evaluate(plan: DripPlan): Promise<Evaluation> {
+    if (this.deps.onServer(plan.bookId)) return { fatal: 'Truyện đang được đăng qua server nổi bảng' };
+
     const folderPath = this.deps.folderOf(plan.bookId);
     if (!folderPath) return { fatal: 'Chưa chọn folder cho truyện này' };
 

@@ -28,8 +28,9 @@ import {
 } from './components';
 import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
+import { useBoard } from './board';
 import { useDrip } from './drip';
-import { DripBookControls, DripModal } from './components';
+import { BoardBookControls, DripBookControls, DripModal } from './components';
 import { FolderSyncNote } from './components/FolderSyncNote';
 import type { UploadMode } from './components/UploadToolbar';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -96,8 +97,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const [selectedBook, setSelectedBook] = useState<TtcStory | null>(null);
   const chapters = useTtcChapters(selectedBook, account.username);
   const drip = useDrip();
+  const { engine: boardEngine } = useBoard();
   const uploadQueue = useUploadQueueContext();
-  /** Mode picked for the open story; a story with a drip plan is always in drip mode. */
+  /** Mode picked for the open story; one that the server or a drip plan publishes is always in that mode. */
   const [modeChoice, setModeChoice] = useState<UploadMode>('now');
   const [showDrip, setShowDrip] = useState(false);
 
@@ -123,7 +125,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
     setModeChoice('now');
     setActiveTab('remote');
     chapters.fetchRemoteChapters(book.id, 1, chapters.chaptersLimit);
-  }, [chapters]);
+    // Put on the server, changed or removed there since the last look (another machine, the web)?
+    void boardEngine?.refresh();
+  }, [chapters, boardEngine]);
 
   const handleBackToList = useCallback(() => {
     setSelectedBook(null);
@@ -134,13 +138,19 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   // ─── WORK VIEW: Resync a selected book ──────────────────
   if (selectedBook) {
     const dripPlan = drip.snapshot?.plans.find((p) => p.bookId === selectedBook.id);
+    // The lock, not the list of stories: a story may be on the server without being in it.
+    const boardLock = boardEngine?.lockReason(selectedBook.id) ?? null;
     const bookJob = uploadQueue.getJobForBook(selectedBook.id);
-    const normalUploadBusy = !!bookJob && !bookJob.silent && (bookJob.status === 'pending' || bookJob.status === 'uploading');
-    const uploadModeLock = dripPlan
-      ? 'Truyện đang nổi bảng: bấm "Dừng hẳn" để quay về đăng ngay'
-      : normalUploadBusy
-        ? 'Truyện đang có tiến trình upload thường, chờ nó xong hoặc hủy nó trước'
-        : null;
+    const uploadBusy = bookJob?.status === 'pending' || bookJob?.status === 'uploading';
+    const normalUploadBusy = uploadBusy && !bookJob?.silent;
+    const uploadMode: UploadMode = boardLock !== null ? 'server' : dripPlan ? 'drip' : modeChoice;
+    const uploadModeLock =
+      boardLock ??
+      (dripPlan
+        ? 'Truyện đang nổi bảng: bấm "Dừng hẳn" để quay về đăng ngay'
+        : normalUploadBusy
+          ? 'Truyện đang có tiến trình upload thường, chờ nó xong hoặc hủy nó trước'
+          : null);
     return (
       // Scrolls as a whole when the window is too short for the tables' minimum height,
       // instead of cutting them off.
@@ -189,16 +199,25 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
             onUpload={chapters.handleUpload}
             onCancelUpload={chapters.handleCancelUpload}
             onRemoveJob={chapters.handleRemoveJob}
-            uploadMode={dripPlan ? 'drip' : modeChoice}
+            uploadMode={uploadMode}
             onUploadModeChange={setModeChoice}
             uploadModeLock={uploadModeLock}
-            dripControls={
-              <DripBookControls
-                key={selectedBook.id}
-                book={selectedBook}
-                account={account.username}
-                normalUploadBusy={normalUploadBusy}
-              />
+            modeControls={
+              uploadMode === 'server' ? (
+                <BoardBookControls
+                  key={selectedBook.id}
+                  book={selectedBook}
+                  account={account.username}
+                  uploadBusy={uploadBusy}
+                />
+              ) : (
+                <DripBookControls
+                  key={selectedBook.id}
+                  book={selectedBook}
+                  account={account.username}
+                  normalUploadBusy={normalUploadBusy}
+                />
+              )
             }
           />
         </div>
