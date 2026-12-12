@@ -352,6 +352,7 @@ The list is loaded whole for the status filter and the search (`useTtcBooks` →
 | Tab | Shows |
 |-----|-------|
 | Tất cả | the list as TTC returns it |
+| Nổi bảng | stories the update-board server lists, whatever their status there; each card adds its progress and last error (`BoardStoryNote`) |
 | Chờ duyệt | `approved === false` |
 | Chưa có chương | `total_chapters === 0` |
 | Chưa chọn folder | no folder in the settings of that very story |

@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useSettingsContext } from '@/features/settings/context/SettingsContext';
+import { useBoard } from '../board';
 import type { TtcStory } from '../types';
 import { BOOK_TABS, filterBySources, inTab, sourceCounts, type BookTab, type TabContext } from '../utils/bookFilters';
 import { useFolderSyncStatus } from './useFolderSyncStatus';
@@ -12,6 +13,7 @@ import { useFolderSyncStatus } from './useFolderSyncStatus';
  */
 export function useBookTabs(allBooks: TtcStory[]) {
   const { bookSettings } = useSettingsContext();
+  const boardStories = useBoard().snapshot?.stories;
   const [tab, setTab] = useState<BookTab>('all');
   const [sources, setSources] = useState<string[]>([]);
   const folderSync = useFolderSyncStatus(allBooks, tab === 'unsynced');
@@ -19,9 +21,10 @@ export function useBookTabs(allBooks: TtcStory[]) {
   const ctx: TabContext = useMemo(
     () => ({
       hasFolder: (id) => !!bookSettings[id]?.ttcUploader?.folderPath,
+      onServer: (id) => boardStories?.some((s) => s.ttcBookId === id) ?? false,
       folderStatus: folderSync.statusOf,
     }),
-    [bookSettings, folderSync.statusOf],
+    [bookSettings, boardStories, folderSync.statusOf],
   );
 
   const bySource = useMemo(() => filterBySources(allBooks, sources), [allBooks, sources]);

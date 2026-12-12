@@ -20,7 +20,8 @@ vi.mock('./hooks/useTtcAuth', () => ({
 }));
 const BOOK = { id: 7, title: 'Truyện A' } as TtcStory;
 vi.mock('./hooks/useTtcBooks', () => ({ useTtcBooks: () => ({ allBooks: [BOOK], booksLimit: 20, currentPage: 1 }) }));
-vi.mock('./hooks/useBookTabs', () => ({ useBookTabs: () => ({ visible: [BOOK], tab: 'all' }) }));
+let tab = 'all';
+vi.mock('./hooks/useBookTabs', () => ({ useBookTabs: () => ({ visible: [BOOK], tab }) }));
 vi.mock('./hooks/useTtcChapters', () => ({
   useTtcChapters: () => ({ resetState: () => {}, fetchRemoteChapters: () => {}, chapters: [], remoteChapters: [], allRemoteChapters: [], fetchAllRemoteChapters: () => {} }),
 }));
@@ -30,11 +31,12 @@ vi.mock('./components', async (original) => {
   const none = Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, () => null]));
   return {
     ...none,
-    BookCard: ({ book, onResync, onEdit, boardStory }: { book: TtcStory; onResync: (book: TtcStory) => void; onEdit: (id: number) => void; boardStory?: StoryView }) => (
+    BookCard: ({ book, onResync, onEdit, boardStory, note }: { note?: ReactNode; book: TtcStory; onResync: (book: TtcStory) => void; onEdit: (id: number) => void; boardStory?: StoryView }) => (
       <>
         <button onClick={() => onResync(book)}>{book.title}</button>
         <button onClick={() => onEdit(book.id)}>sửa</button>
         <p data-testid="card">{boardStory ? `server ${boardStory.status}` : 'no server'}</p>
+        <div data-testid="note">{note}</div>
       </>
     ),
     BoardAlerts: ({ account, opening, onRelogin, onOpenBook }: ComponentProps<typeof BoardAlerts>) => (
@@ -91,7 +93,7 @@ vi.mock('./components', async (original) => {
 interface World {
   lock?: string | null;
   job?: Pick<UploadJob, 'status'>;
-  stories?: Pick<StoryView, 'ttcBookId' | 'status' | 'title'>[];
+  stories?: (Pick<StoryView, 'ttcBookId' | 'status' | 'title'> & Partial<StoryView>)[];
 }
 
 function open(first: World = {}) {
@@ -123,6 +125,7 @@ const LOCK = 'trên server';
 
 describe('TtcUploaderPage: how the open story is published', () => {
   beforeEach(() => {
+    tab = 'all';
     localStorage.clear();
     addAccount.mockClear();
     fetchAllBooks.mockReset();
@@ -389,6 +392,18 @@ describe('TtcUploaderPage: how the open story is published', () => {
     expect(dialog()).toBeNull();
     await act(() => Promise.resolve());
     expect(screen.getByTestId('open-book').textContent).toBe('Truyện B');
+  });
+
+  it('shows how far the server is on the cards of the "Nổi bảng" tab only', () => {
+    const stories = [
+      { ttcBookId: 7, status: 'error', title: 'Truyện A', originalsOnTtc: 12, originalsTotal: 30, lastError: 'TTC trả HTTP 500' },
+    ] as const;
+    const { show } = open({ stories: [...stories] });
+    const note = () => screen.getByTestId('note').textContent;
+    expect(note()).toBe('');
+    tab = 'board';
+    show({ stories: [...stories] });
+    expect(note()).toBe('12/30 chương gốc đã lên TTCTTC trả HTTP 500');
   });
 
   it('drops the lookup of an alert when the window is opened meanwhile', async () => {

@@ -32,6 +32,7 @@ import { fetchAllBooks } from './utils/ttcLists';
 import { useBoard, useOpenStoryRefresh } from './board';
 import { isPosting } from './board/format';
 import { BoardAlerts, BoardBookControls, BoardModal, EndedDripNotice, ServerComparisonTable } from './components';
+import { BoardStoryNote } from './components/BoardStoryNote';
 import { FolderSyncNote } from './components/FolderSyncNote';
 import type { UploadMode } from './components/UploadToolbar';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -484,19 +485,28 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           {/* Book Cards */}
           <div ref={listRef} className="flex-1 overflow-y-auto pr-2 min-h-0">
             <div className="grid gap-2">
-              {pageBooks.map((book) => (
+              {pageBooks.map((book) => {
+                const boardStory = boardSnapshot?.stories.find((s) => s.ttcBookId === book.id);
+                return (
                 <BookCard
                   key={book.id}
                   book={book}
                   onEdit={setEditingBookId}
                   onResync={handleSelectBook}
                   onDelete={setDeletingBook}
-                  boardStory={boardSnapshot?.stories.find((s) => s.ttcBookId === book.id)}
-                  note={tabs.tab === 'unsynced' ? <FolderSyncNote status={tabs.folderSync.statusOf(book.id)} /> : undefined}
+                  boardStory={boardStory}
+                  note={
+                    tabs.tab === 'unsynced' ? (
+                      <FolderSyncNote status={tabs.folderSync.statusOf(book.id)} />
+                    ) : tabs.tab === 'board' ? (
+                      <BoardStoryNote story={boardStory} />
+                    ) : undefined
+                  }
                   onMeoTruyen={setMeoBook}
                   meoLink={meo.links[book.id]}
                 />
-              ))}
+                );
+              })}
 
               {pageBooks.length === 0 && !books.loadingBooks && (
                 <div className="text-center py-8 text-text-dim text-sm">

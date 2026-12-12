@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
+import { BoardContext } from '../board/boardContextDefs';
+import type { BoardSnapshot } from '../board/boardEngine';
+import type { StoryView } from '../board/types';
 import { useBookTabs } from './useBookTabs';
 import type { TtcStory } from '../types';
 
@@ -64,7 +67,7 @@ describe('useBookTabs', () => {
 
   it('counts the local tabs and filters by source', () => {
     const { result } = renderHook(() => useBookTabs(BOOKS), { wrapper });
-    expect(result.current.counts).toMatchObject({ all: 3, pending: 1, empty: 1, noFolder: 1 });
+    expect(result.current.counts).toMatchObject({ all: 3, board: 0, pending: 1, empty: 1, noFolder: 1 });
     expect(result.current.sourceOptions).toEqual([
       { name: 'Fanqie', count: 2 },
       { name: 'Qidian', count: 1 },
@@ -78,6 +81,25 @@ describe('useBookTabs', () => {
       { name: 'Fanqie', count: 2 },
       { name: 'Qidian', count: 1 },
     ]);
+  });
+
+  it('lists the stories of the update-board server, and follows its list', () => {
+    let onServer = [2, 99];
+    const withBoard = ({ children }: { children: ReactNode }) => (
+      <BoardContext.Provider
+        value={{ engine: null, snapshot: { stories: onServer.map((ttcBookId) => ({ ttcBookId }) as StoryView) } as BoardSnapshot }}
+      >
+        {wrapper({ children })}
+      </BoardContext.Provider>
+    );
+    const { result, rerender } = renderHook(() => useBookTabs(BOOKS), { wrapper: withBoard });
+    // Book 99 is not in this list: another account, or another status.
+    expect(result.current.counts.board).toBe(1);
+    act(() => result.current.setTab('board'));
+    expect(result.current.visible.map((b) => b.id)).toEqual([2]);
+    onServer = [1, 2];
+    rerender();
+    expect(result.current.visible.map((b) => b.id)).toEqual([1, 2]);
   });
 
   it('counts the sources within the open tab, in the same order on every tab', () => {

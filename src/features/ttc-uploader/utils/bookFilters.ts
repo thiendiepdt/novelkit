@@ -6,10 +6,11 @@ import { sourceSite } from './sourceSite';
  * Views of the book list. "Tất cả" is the list as TTC returns it; the others filter it here,
  * without another request.
  */
-export type BookTab = 'all' | 'pending' | 'empty' | 'noFolder' | 'unsynced';
+export type BookTab = 'all' | 'board' | 'pending' | 'empty' | 'noFolder' | 'unsynced';
 
 export const BOOK_TABS: { value: BookTab; label: string; hint: string }[] = [
   { value: 'all', label: 'Tất cả', hint: 'Mọi truyện theo trạng thái và từ khóa đang chọn' },
+  { value: 'board', label: 'Nổi bảng', hint: 'Truyện đang ở trên server nổi bảng, kể cả truyện đang tạm dừng, lỗi hay đã hết chương' },
   { value: 'pending', label: 'Chờ duyệt', hint: 'Truyện TTC chưa duyệt' },
   { value: 'empty', label: 'Chưa có chương', hint: 'Truyện chưa có chương nào trên TTC' },
   { value: 'noFolder', label: 'Chưa chọn folder', hint: 'Truyện chưa chọn folder chương trong máy' },
@@ -40,6 +41,8 @@ export const filterBySources = (books: TtcStory[], sources: string[]) =>
 
 export interface TabContext {
   hasFolder: (bookId: number) => boolean;
+  /** The update-board server has the story, whatever its status there. */
+  onServer: (bookId: number) => boolean;
   folderStatus: (bookId: number) => FolderSyncStatus | undefined;
 }
 
@@ -47,6 +50,8 @@ export function inTab(book: TtcStory, tab: BookTab, ctx: TabContext): boolean {
   switch (tab) {
     case 'all':
       return true;
+    case 'board':
+      return ctx.onServer(book.id);
     case 'pending':
       return isPendingApproval(book);
     case 'empty':

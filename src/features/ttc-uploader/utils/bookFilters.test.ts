@@ -44,6 +44,7 @@ describe('sourceCounts / filterBySources', () => {
 describe('inTab', () => {
   const ctx: TabContext = {
     hasFolder: (id) => id !== 4,
+    onServer: (id) => id === 2 || id === 4,
     folderStatus: (id) =>
       id === 1 ? { kind: 'ahead', localCount: 12, remoteCount: 10 } : id === 2 ? { kind: 'synced', localCount: 10 } : undefined,
   };
@@ -51,6 +52,7 @@ describe('inTab', () => {
 
   it('filters each tab locally', () => {
     expect(ids('all')).toEqual([1, 2, 3, 4]);
+    expect(ids('board')).toEqual([2, 4]);
     expect(ids('pending')).toEqual([2]);
     expect(ids('empty')).toEqual([3]);
     expect(ids('noFolder')).toEqual([4]);
