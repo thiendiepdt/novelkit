@@ -8,9 +8,13 @@ import { DripContext } from '../drip/dripContextDefs';
 import { BoardContext } from '../board/boardContextDefs';
 import type { BoardEngine } from '../board/boardEngine';
 import type { FolderCheck } from '../board/folderCheck';
+import type { BoardSnapshot } from '../board/boardEngine';
 import { BoardApiError, type StoryView } from '../board/types';
 import type { DripEngine, DripSnapshot } from '../drip/dripEngine';
 import type { TtcChapter, TtcStory, UploadOptions } from '../types';
+
+const notifyUser = vi.fn<(title: string, body: string) => Promise<void>>(async () => {});
+vi.mock('@/shared/utils/notify', () => ({ notifyUser: (title: string, body: string) => notifyUser(title, body) }));
 
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
@@ -135,10 +139,10 @@ describe('useSyncScan', () => {
     await act(() => result.current.runScan());
     await waitFor(() => expect(result.current.checking).toBe(false));
 
-    let count = 0;
-    act(() => { count = result.current.enqueue([1, 2, 3, 5]); });
+    let queued = { uploads: 0, pushes: 0, locked: 0 };
+    act(() => { queued = result.current.enqueue([1, 2, 3, 5]); });
     // The synced and the invalid story have nothing to upload.
-    expect(count).toBe(2);
+    expect(queued).toEqual({ uploads: 2, pushes: 0, locked: 0 });
 
     const [appendOptions, appendTitle] = addJob.mock.calls[0];
     expect(appendOptions).toMatchObject({ book_id: 1, account: 'thiendiepdt' });
@@ -188,6 +192,7 @@ describe('useSyncScan', () => {
 
   describe('with stories on the update-board server', () => {
     const LOCK = 'Truyện đang nổi bảng qua server: bấm "Gỡ khỏi server" để đăng cách khác';
+    const NONE = { uploads: 0, pushes: 0, locked: 0 };
     const ready = (digest: string, newCount = 2): FolderCheck => ({
       kind: 'ready', digest, originals: 4, newCount, overwrite: null, shrink: null,
     });
@@ -196,9 +201,11 @@ describe('useSyncScan', () => {
     let locks: Record<number, string>;
     let checks: Record<number, FolderCheck>;
     let gates: Record<number, { resolve: () => void; reject: (e: unknown) => void }>;
+    let snap: Pick<BoardSnapshot, 'busyBooks' | 'activity' | 'error'>;
     const order: string[] = [];
     const board = {
       refresh: vi.fn(async () => { order.push('refresh'); }),
+      getSnapshot: vi.fn(() => snap),
       storyOf: vi.fn((id: number) => (listed.has(id) ? ({ ttcBookId: id, status: 'running' } as StoryView) : undefined)),
       lockReason: vi.fn((id: number) => locks[id] ?? null),
       check: vi.fn<BoardEngine['check']>(async (id) => { order.push(`check ${id}`); return checks[id]; }),
@@ -207,7 +214,13 @@ describe('useSyncScan', () => {
       })),
     };
     const withBoard = ({ children }: { children: ReactNode }) =>
-      wrapper({ children: <BoardContext.Provider value={{ engine: board as unknown as BoardEngine, snapshot: null }}>{children}</BoardContext.Provider> });
+      wrapper({
+        children: (
+          <BoardContext.Provider value={{ engine: board as unknown as BoardEngine, snapshot: snap as BoardSnapshot }}>
+            {children}
+          </BoardContext.Provider>
+        ),
+      });
 
     beforeEach(() => {
       listed = new Set([1, 2, 3, 5]);
@@ -219,7 +232,9 @@ describe('useSyncScan', () => {
         5: { kind: 'invalid', reason: 'Folder không có file .txt' },
       };
       gates = {};
+      snap = { busyBooks: [], activity: null, error: null };
       order.length = 0;
+      notifyUser.mockClear();
       Object.values(board).forEach(fn => fn.mockClear());
     });
 
@@ -267,7 +282,7 @@ describe('useSyncScan', () => {
       expect(addJob).not.toHaveBeenCalled();
     });
 
-    it('asks the server before the drip check, and scans an unlocked story as usual', async () => {
+    it('scans an unlocked story as usual', async () => {
       listed = new Set();
       locks = {};
       const { result } = await scan();
@@ -275,33 +290,52 @@ describe('useSyncScan', () => {
       expect(stateOf(result.current.rows, 1)).toMatchObject({ kind: 'new', from: 3, to: 4 });
     });
 
-    it('goes on with the scan when the refresh finds nothing new', async () => {
-      board.refresh.mockImplementationOnce(async () => { order.push('refresh'); });
-      const { result } = await scan();
-      expect(result.current.error).toBeNull();
-      expect(result.current.rows).toHaveLength(4);
+    it('checks a story that has a drip plan and is on the server as a server story first', async () => {
+      const dripSnapshot = {
+        intervalMinutes: 5, lastTurnAt: 0, nextPostAt: 0, activity: null, history: [],
+        plans: [{ bookId: 1, bookTitle: 'Truyện 1', account: 'thiendiepdt', initialBatch: 100, status: 'paused', createdAt: 0 }],
+      } satisfies DripSnapshot;
+      const both = ({ children }: { children: ReactNode }) =>
+        withBoard({ children: <DripContext.Provider value={{ engine: {} as DripEngine, snapshot: dripSnapshot }}>{children}</DripContext.Provider> });
+      const { result } = renderHook(() => useSyncScan('thiendiepdt'), { wrapper: both });
+      await act(() => result.current.runScan());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+      expect(stateOf(result.current.rows, 1)).toEqual({ kind: 'server-new', digest: 'd1', newCount: 2 });
     });
 
-    it('pushes the selected stories one after another, and a failure does not stop the next', async () => {
+    it('shows the reason when the check of a story rejects, and goes on', async () => {
+      board.check.mockRejectedValueOnce(new Error('Không đọc được'));
       const { result } = await scan();
-      let count = 0;
-      act(() => { count = result.current.enqueue([1, 2, 3, 5]); });
-      expect(count).toBe(2);
+      expect(stateOf(result.current.rows, 1)).toEqual({ kind: 'invalid', reason: 'Không đọc được' });
+      expect(stateOf(result.current.rows, 2).kind).toBe('server-changed');
+    });
+
+    it('marks the listed stories invalid with the error of a failed refresh, and scans the others as usual', async () => {
+      listed = new Set([2, 3]);
+      locks = { 2: LOCK, 3: LOCK };
+      snap = { busyBooks: [], activity: null, error: 'Không hỏi được server: hết thời gian' };
+      const { result } = await scan();
+      expect(board.refresh).toHaveBeenCalledTimes(1);
+      expect(board.check).not.toHaveBeenCalled();
+      expect(stateOf(result.current.rows, 2)).toEqual({ kind: 'invalid', reason: 'Không hỏi được server: hết thời gian' });
+      expect(stateOf(result.current.rows, 3)).toEqual({ kind: 'invalid', reason: 'Không hỏi được server: hết thời gian' });
+      expect(stateOf(result.current.rows, 1)).toMatchObject({ kind: 'new' });
+    });
+
+    it('hands all selected stories to the engine at once, and a failure does not touch the others', async () => {
+      const { result } = await scan();
+      let queued = NONE;
+      act(() => { queued = result.current.enqueue([1, 2, 3, 5]); });
+      expect(queued).toEqual({ uploads: 0, pushes: 2, locked: 0 });
+      expect(board.push.mock.calls).toEqual([[1, 'd1'], [2, 'd2']]);
       expect(result.current.serverJobs).toEqual({ 1: { status: 'pending' }, 2: { status: 'pending' } });
 
-      await waitFor(() => expect(board.push).toHaveBeenCalledTimes(1));
-      expect(board.push).toHaveBeenLastCalledWith(1, 'd1');
-      expect(result.current.serverJobs[1]).toEqual({ status: 'uploading' });
+      await act(async () => gates[1].reject(new BoardApiError(500, 'server', 'Server lỗi')));
+      expect(result.current.serverJobs[1]).toEqual({ status: 'error', error: 'Server lỗi' });
       expect(result.current.serverJobs[2]).toEqual({ status: 'pending' });
 
-      await act(async () => gates[1].reject(new BoardApiError(500, 'server', 'Server lỗi')));
-      await waitFor(() => expect(board.push).toHaveBeenCalledTimes(2));
-      expect(board.push).toHaveBeenLastCalledWith(2, 'd2');
-      expect(result.current.serverJobs[1]).toEqual({ status: 'error', error: 'Server lỗi' });
-      expect(result.current.serverJobs[2]).toEqual({ status: 'uploading' });
-
       await act(async () => gates[2].resolve());
-      await waitFor(() => expect(result.current.serverJobs[2]).toEqual({ status: 'done' }));
+      expect(result.current.serverJobs[2]).toEqual({ status: 'done' });
       expect(addJob).not.toHaveBeenCalled();
       expect(result.current.jobIds).toEqual({});
     });
@@ -309,38 +343,57 @@ describe('useSyncScan', () => {
     it('does not push again a story that waits, runs or is done; a failed one can be pushed again', async () => {
       const { result } = await scan();
       act(() => { result.current.enqueue([1, 2]); });
-      let count = 0;
-      act(() => { count = result.current.enqueue([1, 2]); });
-      expect(count).toBe(0);
-
-      await waitFor(() => expect(board.push).toHaveBeenCalledTimes(1));
-      act(() => { count = result.current.enqueue([1]); });
-      expect(count).toBe(0);
+      let queued = NONE;
+      act(() => { queued = result.current.enqueue([1, 2]); });
+      expect(queued.pushes).toBe(0);
+      expect(board.push).toHaveBeenCalledTimes(2);
 
       await act(async () => gates[1].reject(new Error('Mất mạng')));
-      await waitFor(() => expect(board.push).toHaveBeenCalledTimes(2));
       await act(async () => gates[2].resolve());
-      await waitFor(() => expect(result.current.serverJobs[2]).toEqual({ status: 'done' }));
-
-      act(() => { count = result.current.enqueue([2]); });
-      expect(count).toBe(0);
-      act(() => { count = result.current.enqueue([1]); });
-      expect(count).toBe(1);
+      act(() => { queued = result.current.enqueue([2]); });
+      expect(queued.pushes).toBe(0);
+      act(() => { queued = result.current.enqueue([1]); });
+      expect(queued.pushes).toBe(1);
       expect(result.current.serverJobs[1]).toEqual({ status: 'pending' });
-      await waitFor(() => expect(board.push).toHaveBeenCalledTimes(3));
+      expect(board.push).toHaveBeenCalledTimes(3);
     });
 
-    it('tells the user to scan again when the digest is no longer good', async () => {
+    it.each([
+      ['check_again', 'Folder, cài đặt hay số chương trên server vừa thay đổi, hãy kiểm tra lại'],
+      ['not_on_server', 'Truyện này không có trên server nổi bảng.'],
+    ])('tells the user to scan again after %s, and does not offer it again before a rescan', async (code, message) => {
       const { result } = await scan();
       act(() => { result.current.enqueue([1]); });
-      await waitFor(() => expect(board.push).toHaveBeenCalledTimes(1));
-      await act(async () => gates[1].reject(
-        new BoardApiError(0, 'check_again', 'Folder, cài đặt hay số chương trên server vừa thay đổi, hãy kiểm tra lại'),
-      ));
+      await act(async () => gates[1].reject(new BoardApiError(0, code, message)));
       const job = result.current.serverJobs[1];
-      expect(job.status).toBe('error');
-      expect(job.error).toContain('hãy kiểm tra lại');
+      expect(job).toMatchObject({ status: 'error', rescan: true });
+      expect(job.error).toContain(message);
       expect(job.error).toContain('Quét lại');
+      let queued = NONE;
+      act(() => { queued = result.current.enqueue([1]); });
+      expect(queued.pushes).toBe(0);
+    });
+
+    it('does not check a story that has a command at work, and shows it as busy with its progress', async () => {
+      const { result, rerender } = await scan();
+      act(() => { result.current.enqueue([1, 2]); });
+      snap = { busyBooks: [1, 2], activity: { bookId: 1, text: 'Đang đẩy chương 1/4' }, error: null };
+      act(() => rerender());
+      board.check.mockClear();
+      await act(() => result.current.runScan());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+
+      expect(board.check.mock.calls.map(([id]) => id)).toEqual([3, 5]);
+      expect(stateOf(result.current.rows, 1).kind).toBe('server-busy');
+      expect(stateOf(result.current.rows, 2).kind).toBe('server-busy');
+      // The rescan forgot what this instance did; the engine still knows.
+      expect(result.current.serverJobs).toEqual({ 1: { status: 'uploading' }, 2: { status: 'pending' } });
+    });
+
+    it('shows a command of the engine as busy for a hook that never pushed', async () => {
+      snap = { busyBooks: [5], activity: null, error: null };
+      const { result } = await scan();
+      expect(result.current.serverJobs).toEqual({ 5: { status: 'pending' } });
     });
 
     it('skips a story that the server took since the scan, and shows it as invalid with the lock text', async () => {
@@ -349,15 +402,48 @@ describe('useSyncScan', () => {
       const { result } = await scan();
       expect(stateOf(result.current.rows, 1).kind).toBe('new');
       expect(stateOf(result.current.rows, 2).kind).toBe('changed');
+      act(() => { result.current.enqueue([1]); });
+      expect(result.current.jobIds).toEqual({ 1: 'job-1' });
       locks[1] = LOCK;
-      let count = 0;
-      act(() => { count = result.current.enqueue([1, 2]); });
-      expect(count).toBe(1);
-      expect(addJob).toHaveBeenCalledTimes(1);
-      expect(addJob.mock.calls[0][0].book_id).toBe(2);
+      let queued = NONE;
+      act(() => { queued = result.current.enqueue([1, 2]); });
+      expect(queued).toEqual({ uploads: 1, pushes: 0, locked: 1 });
+      expect(addJob.mock.calls.map(([o]) => o.book_id)).toEqual([1, 2]);
       expect(stateOf(result.current.rows, 1)).toEqual({ kind: 'invalid', reason: LOCK });
+      // The old upload of that story no longer shows next to the lock.
       expect(result.current.jobIds).toEqual({ 2: 'job-2' });
+    });
+
+    it('tells the outcome of the pushes in one notification when the modal was closed meanwhile', async () => {
+      const { result, unmount } = await scan();
+      act(() => { result.current.enqueue([1, 2]); });
+      unmount();
+      await act(async () => gates[1].reject(new Error('Mất mạng')));
+      expect(notifyUser).not.toHaveBeenCalled();
+      await act(async () => gates[2].resolve());
+      expect(notifyUser).toHaveBeenCalledTimes(1);
+      const [, body] = notifyUser.mock.calls[0];
+      expect(body).toContain('1 truyện');
+      expect(body).toContain('1 lỗi');
+      expect(body).toContain('Truyện 1');
+      expect(body).toContain('Mất mạng');
+    });
+
+    it('tells the outcome in a notification when a rescan started meanwhile', async () => {
+      const { result } = await scan();
+      act(() => { result.current.enqueue([1]); });
+      await act(() => result.current.runScan());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+      await act(async () => gates[1].resolve());
+      expect(notifyUser).toHaveBeenCalledTimes(1);
+      expect(notifyUser.mock.calls[0][1]).toContain('Đã đẩy 1 truyện');
+    });
+
+    it('does not notify while the modal is still there', async () => {
+      const { result } = await scan();
+      act(() => { result.current.enqueue([1]); });
+      await act(async () => gates[1].resolve());
+      expect(notifyUser).not.toHaveBeenCalled();
     });
   });
 });
-

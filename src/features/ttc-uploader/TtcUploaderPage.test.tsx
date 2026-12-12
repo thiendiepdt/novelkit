@@ -14,6 +14,8 @@ import type { TtcStory } from './types';
 import TtcUploaderPage from './TtcUploaderPage';
 
 vi.mock('@/shared/utils/platform', () => ({ isTauri: () => true }));
+const fetchAllBooks = vi.fn<(status: string) => Promise<TtcStory[]>>(async () => []);
+vi.mock('./utils/ttcLists', () => ({ fetchAllBooks: (status: string) => fetchAllBooks(status) }));
 const addAccount = vi.fn();
 vi.mock('./hooks/useTtcAuth', () => ({
   useTtcAuth: () => ({ active: { username: 'me', displayName: 'Me', needsLogin: false, loggedInAt: 1 }, accounts: [], addAccount }),
@@ -36,10 +38,12 @@ vi.mock('./components', async (original) => {
         <p data-testid="card">{boardStory ? `server ${boardStory.status}` : 'no server'}</p>
       </>
     ),
-    BoardAlerts: ({ onRelogin, onOpenBook }: ComponentProps<typeof BoardAlerts>) => (
+    BoardAlerts: ({ account, onRelogin, onOpenBook }: ComponentProps<typeof BoardAlerts>) => (
       <>
+        <p data-testid="alerts-account">{account}</p>
         <button onClick={onRelogin}>đăng nhập lại</button>
         <button onClick={() => onOpenBook(7)}>mở truyện 7</button>
+        <button onClick={() => onOpenBook(9)}>mở truyện 9</button>
       </>
     ),
     BookDetailHeader: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>Quay lại</button>,
@@ -61,7 +65,7 @@ interface World {
   lock?: string | null;
   plans?: { bookId: number; status: string }[];
   job?: Pick<UploadJob, 'status' | 'silent'>;
-  stories?: Pick<StoryView, 'ttcBookId' | 'status'>[];
+  stories?: Pick<StoryView, 'ttcBookId' | 'status' | 'title'>[];
 }
 
 function open(first: World = {}) {
@@ -98,14 +102,53 @@ describe('TtcUploaderPage: how the open story is published', () => {
   beforeEach(() => {
     localStorage.clear();
     addAccount.mockClear();
+    fetchAllBooks.mockReset();
+    fetchAllBooks.mockResolvedValue([]);
+  });
+
+  it('gives the alerts the active account', () => {
+    open();
+    expect(screen.getByTestId('alerts-account').textContent).toBe('me');
+  });
+
+  it('looks for the story of an alert over all statuses when it is not in the loaded list, and opens it', async () => {
+    const { refresh } = open({ stories: [{ ttcBookId: 9, status: 'error', title: 'Truyện Chín' }] });
+    fetchAllBooks.mockResolvedValue([{ id: 9, title: 'Truyện Chín' } as TtcStory]);
+    click('mở truyện 9');
+    await act(() => Promise.resolve());
+    expect(fetchAllBooks).toHaveBeenCalledWith('ongoing,full,paused');
+    expect(toolbar()).toBe('now | null');
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so in the list when TTC does not return the story of an alert', async () => {
+    open({ stories: [{ ttcBookId: 9, status: 'error', title: 'Truyện Chín' }] });
+    click('mở truyện 9');
+    await act(() => Promise.resolve());
+    expect(screen.getByRole('alert').textContent).toContain('Không tìm thấy truyện “Truyện Chín” trên TTC');
+    expect(screen.queryByTestId('toolbar')).toBeNull();
+  });
+
+  it('says why the lookup failed', async () => {
+    open({ stories: [{ ttcBookId: 9, status: 'error', title: 'Truyện Chín' }] });
+    fetchAllBooks.mockRejectedValue(new Error('HTTP 502'));
+    click('mở truyện 9');
+    await act(() => Promise.resolve());
+    expect(screen.getByRole('alert').textContent).toContain('HTTP 502');
+  });
+
+  it('does not ask TTC for a story that is in the loaded list', () => {
+    open();
+    click('mở truyện 7');
+    expect(fetchAllBooks).not.toHaveBeenCalled();
   });
 
   it('gives each card the story the server has of its book', () => {
     const { show } = open();
     expect(card()).toBe('no server');
-    show({ stories: [{ ttcBookId: 7, status: 'paused' }] });
+    show({ stories: [{ ttcBookId: 7, status: 'paused', title: 'Truyện A' }] });
     expect(card()).toBe('server paused');
-    show({ stories: [{ ttcBookId: 8, status: 'paused' }] });
+    show({ stories: [{ ttcBookId: 8, status: 'paused', title: 'Truyện B' }] });
     expect(card()).toBe('no server');
   });
 

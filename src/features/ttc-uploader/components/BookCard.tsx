@@ -39,6 +39,8 @@ const ACTION_CLASS =
 export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, boardStory, note, onMeoTruyen, meoLink }: BookCardProps) {
   const pending = isPendingApproval(book);
   const board = boardStory && boardStatus(boardStory);
+  /** A story the server is posting needs no status next to "Qua server". */
+  const quiet = boardStory?.status === 'running' && boardStory.accountStatus !== 'needs_login';
 
   return (
     <div className="bg-bg-card border border-border-main rounded-xl px-3 py-2.5 short:py-2 transition-all duration-200 hover:border-border-hover">
@@ -68,7 +70,7 @@ export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, boardSt
                 >
                   <CloudUpload size={11} /> Qua server
                 </span>
-                {board.text !== 'Đang chạy' && (
+                {!quiet && (
                   <span
                     className={`flex-shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${board.className}`}
                   >

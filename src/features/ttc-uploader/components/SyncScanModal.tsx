@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ListOrdered, Loader2, RefreshCw, ScanSearch, Upload } from 'lucide-react';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
 import type { UploadJob } from '@/shared/context/uploadQueueDefs';
-import { useSyncScan, type ServerJob, type SyncRow, type SyncRowState } from '../hooks/useSyncScan';
+import { useSyncScan, type EnqueueResult, type ServerJob, type SyncRow, type SyncRowState } from '../hooks/useSyncScan';
 import type { TtcStory } from '../types';
 
 interface SyncScanModalProps {
@@ -40,6 +40,8 @@ const FILTERS: { value: SyncFilter; label: string; countClass: string }[] = [
 
 /** Whether the row is pushed to the server instead of uploaded to TTC. */
 const isServerRow = (state: SyncRowState) => state.kind === 'server-new' || state.kind === 'server-changed';
+/** Rows that go through the server's engine: a push, or a story it has a command at work for. */
+const hasServerJob = (state: SyncRowState) => isServerRow(state) || state.kind === 'server-busy';
 const hasUpload = (row: SyncRow) => row.state.kind === 'new' || row.state.kind === 'changed' || isServerRow(row.state);
 /** The tab a row belongs to: a push to the server sits with the upload it replaces. */
 const FILTER_OF: Partial<Record<SyncRow['state']['kind'], SyncFilter>> = { 'server-new': 'new', 'server-changed': 'changed' };
@@ -47,6 +49,18 @@ const inFilter = (row: SyncRow, filter: SyncFilter) =>
   filter === 'all' || (FILTER_OF[row.state.kind] ?? row.state.kind) === filter;
 /** Only the stories with just new chapters are preselected. */
 const preselected = (row: SyncRow) => row.state.kind === 'new' || row.state.kind === 'server-new';
+
+/** What pressing the button did, in words; not a success when nothing was queued. */
+function noticeOf({ uploads, pushes, locked }: EnqueueResult): { text: string; ok: boolean } {
+  const parts: string[] = [];
+  if (uploads > 0) parts.push(`Đã thêm ${uploads} truyện vào hàng đợi upload.`);
+  if (pushes > 0) parts.push(`Đang đẩy ${pushes} truyện lên server, xem tiến độ ở từng truyện.`);
+  if (locked > 0) {
+    const skipped = `${locked} truyện bị bỏ qua vì đã nổi bảng qua server`;
+    parts.push(uploads + pushes > 0 ? `${skipped}.` : `${skipped}: không có truyện nào được thêm.`);
+  }
+  return { text: parts.join(' ') || 'Không có truyện nào được thêm.', ok: uploads + pushes > 0 };
+}
 
 /**
  * "Quét chương mới": every story with a folder, compared with its chapters on TTC. Stories
@@ -58,7 +72,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
   const { jobs } = useUploadQueueContext();
   /** Explicit picks of the user; rows without one follow the default (only new chapters). */
   const [picked, setPicked] = useState<Record<number, boolean>>({});
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [filter, setFilter] = useState<SyncFilter>('all');
 
   useEffect(() => {
@@ -75,14 +89,15 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
   }, [activeId, followActive]);
 
   const jobOf = (row: SyncRow): Pick<UploadJob, 'status' | 'error'> | undefined => {
-    if (isServerRow(row.state)) return serverJobs[row.book.id] as ServerJob | undefined;
+    if (hasServerJob(row.state)) return serverJobs[row.book.id] as ServerJob | undefined;
     const id = jobIds[row.book.id];
     return id ? jobs.find(j => j.id === id) : undefined;
   };
   // A failed upload can be queued again; one that is queued, running or done cannot.
   const selectable = (row: SyncRow) => {
     const job = jobOf(row);
-    return hasUpload(row) && (!job || job.status === 'error');
+    // A push that needs a new scan is not offered again; any other failed one is.
+    return hasUpload(row) && (!job || (job.status === 'error' && !(job as ServerJob).rescan));
   };
   const isSelected = (row: SyncRow) => selectable(row) && (picked[row.book.id] ?? preselected(row));
 
@@ -95,6 +110,10 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
     SyncFilter,
     number
   >;
+
+  const selectedRows = rows.filter(isSelected);
+  const toServer = selectedRows.filter(r => isServerRow(r.state)).length;
+  const uploadLabel = toServer === 0 ? 'Upload' : toServer === selectedRows.length ? 'Đẩy lên server' : 'Upload / đẩy';
 
   const toggleAll = () => {
     setPicked(p => ({ ...p, ...Object.fromEntries(visibleSelectable.map(r => [r.book.id, !allSelected])) }));
@@ -113,10 +132,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
     runScan();
   };
 
-  const handleUpload = () => {
-    const count = enqueue(selectedIds);
-    setNotice(`Đã thêm ${count} truyện vào hàng đợi upload. Các truyện được upload lần lượt, theo dõi tiến độ ở đây hoặc ở hàng đợi trên header.`);
-  };
+  const handleUpload = () => setNotice(noticeOf(enqueue(selectedIds)));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" style={{ animation: 'overlayIn 0.2s ease-out' }}>
@@ -189,8 +205,11 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
             </div>
           )}
           {notice && (
-            <div role="status" className="p-3 bg-jade/10 border border-jade/30 rounded-lg text-jade">
-              {notice}
+            <div
+              role={notice.ok ? 'status' : 'alert'}
+              className={`p-3 border rounded-lg ${notice.ok ? 'bg-jade/10 border-jade/30 text-jade' : 'bg-crimson/10 border-crimson/30 text-crimson'}`}
+            >
+              {notice.text}
             </div>
           )}
         </div>
@@ -210,7 +229,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
           {rows.length > 0 && filter !== 'synced' && filter !== 'invalid' && (
             <label className="flex items-center gap-2 py-2 text-xs text-text-secondary border-b border-border-main cursor-pointer select-none">
               <input type="checkbox" checked={allSelected} disabled={visibleSelectable.length === 0} onChange={toggleAll} className="accent-gold" />
-              {filter === 'all' ? 'Chọn tất cả truyện cần upload' : 'Chọn tất cả truyện trong mục này'}
+              {filter === 'all' ? 'Chọn tất cả truyện cần upload hoặc đẩy' : 'Chọn tất cả truyện trong mục này'}
             </label>
           )}
           {rows.length > 0 && visibleRows.length === 0 && (
@@ -234,7 +253,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                 >
                   <input
                     type="checkbox"
-                    aria-label={`Upload: ${row.book.title}`}
+                    aria-label={`${hasServerJob(state) ? 'Đẩy lên server' : 'Upload'}: ${row.book.title}`}
                     checked={isSelected(row)}
                     disabled={!selectable(row)}
                     onChange={e => setPicked(p => ({ ...p, [row.book.id]: e.target.checked }))}
@@ -277,8 +296,13 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                     )}
                     {state.kind === 'server-new' && (
                       <p className="text-xs text-gold font-semibold mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
-                        Đẩy lên server: {state.newCount} chương TTC chưa có
+                        {state.newCount > 0
+                          ? `Đẩy lên server: ${state.newCount} chương TTC chưa có`
+                          : 'Đẩy lên server: folder có thay đổi so với lần đẩy trước'}
                       </p>
+                    )}
+                    {state.kind === 'server-busy' && (
+                      <p className="text-xs text-text-dim mt-0.5">Đang đẩy lên server: quét lại khi xong để xem kết quả</p>
                     )}
                     {state.kind === 'server-changed' && (
                       <div className="mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
@@ -316,7 +340,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                   <div className="flex items-center gap-2 flex-shrink-0">
                     {job && (
                       <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${JOB_BADGE[job.status].className}`}>
-                        {isServerRow(state) ? SERVER_JOB_LABEL[job.status] : JOB_BADGE[job.status].label}
+                        {hasServerJob(state) ? SERVER_JOB_LABEL[job.status] : JOB_BADGE[job.status].label}
                       </span>
                     )}
                     <button
@@ -357,7 +381,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
               disabled={selectedIds.length === 0}
               className="px-5 py-2 bg-gold text-bg-primary font-bold text-sm rounded-lg hover:bg-gold/90 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
-              <Upload size={14} /> Upload ({selectedIds.length})
+              <Upload size={14} /> {uploadLabel} ({selectedIds.length})
             </button>
           </div>
         </div>

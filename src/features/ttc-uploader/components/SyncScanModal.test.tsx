@@ -6,9 +6,9 @@ import type { TtcStory, UploadOptions } from '../types';
 
 const h = vi.hoisted(() => ({
   rows: [] as SyncRow[],
-  enqueue: vi.fn((ids: number[]) => ids.length),
+  enqueue: vi.fn((ids: number[]) => ({ uploads: ids.length, pushes: 0, locked: 0 })),
   runScan: vi.fn(),
-  serverJobs: {} as Record<number, { status: 'pending' | 'uploading' | 'done' | 'error'; error?: string }>,
+  serverJobs: {} as Record<number, { status: 'pending' | 'uploading' | 'done' | 'error'; error?: string; rescan?: true }>,
 }));
 vi.mock('../hooks/useSyncScan', () => ({
   useSyncScan: () => ({
@@ -40,6 +40,7 @@ describe('SyncScanModal', () => {
 
   beforeEach(() => {
     h.enqueue.mockClear();
+    h.enqueue.mockImplementation((ids: number[]) => ({ uploads: ids.length, pushes: 0, locked: 0 }));
     h.serverJobs = {};
     h.rows = [
       row(1, { kind: 'new', options: options(2), from: 11, to: 12 }),
@@ -100,22 +101,22 @@ describe('SyncScanModal', () => {
       expect(tab(/^Chương mới/).textContent).toBe('Chương mới2');
       expect(tab(/^Chưa đồng bộ/).textContent).toBe('Chưa đồng bộ2');
       expect(screen.getByText('Đẩy lên server: 3 chương TTC chưa có')).toBeTruthy();
-      expect((screen.getByLabelText('Upload: Truyện 6') as HTMLInputElement).checked).toBe(true);
-      expect(tab(/^Upload/).textContent).toContain('Upload (2)');
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 6') as HTMLInputElement).checked).toBe(true);
+      expect(tab(/^Upload/).textContent).toContain('Upload / đẩy (2)');
     });
 
     it('lists a push that overwrites or loses chapters under "Chưa đồng bộ", not preselected, and says what is lost', () => {
       render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
       fireEvent.click(tab(/^Chưa đồng bộ/));
-      expect((screen.getByLabelText('Upload: Truyện 7') as HTMLInputElement).checked).toBe(false);
-      expect((screen.getByLabelText('Upload: Truyện 8') as HTMLInputElement).checked).toBe(false);
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 7') as HTMLInputElement).checked).toBe(false);
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 8') as HTMLInputElement).checked).toBe(false);
       expect(screen.getAllByText(/Đẩy lên server/)).toHaveLength(2);
       expect(screen.getByText(/ghi đè chương 8–10 trên TTC/)).toBeTruthy();
       expect(screen.getByText(/Folder: “Hai mới” · TTC: “Hai”/)).toBeTruthy();
       expect(screen.getByText(/server mất 20 chương/)).toBeTruthy();
       expect(screen.getByText(/folder 100, server 120/)).toBeTruthy();
 
-      fireEvent.click(screen.getByLabelText('Upload: Truyện 7'));
+      fireEvent.click(screen.getByLabelText('Đẩy lên server: Truyện 7'));
       fireEvent.click(tab(/^Upload/));
       expect(h.enqueue).toHaveBeenCalledWith([1, 6, 7]);
     });
@@ -125,9 +126,46 @@ describe('SyncScanModal', () => {
       render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
       expect(screen.getByText('Đã đẩy')).toBeTruthy();
       expect(screen.getByText('Server lỗi')).toBeTruthy();
-      expect((screen.getByLabelText('Upload: Truyện 6') as HTMLInputElement).disabled).toBe(true);
-      expect((screen.getByLabelText('Upload: Truyện 7') as HTMLInputElement).disabled).toBe(false);
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 6') as HTMLInputElement).disabled).toBe(true);
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 7') as HTMLInputElement).disabled).toBe(false);
       expect(tab(/^Upload/).textContent).toContain('Upload (1)');
+    });
+
+    it('does not offer again a push that needs a new scan, and says how to get one', () => {
+      h.serverJobs = { 6: { status: 'error', error: 'Hãy kiểm tra lại (bấm "Quét lại" rồi đẩy)', rescan: true }, 7: { status: 'error', error: 'Mất mạng' } };
+      render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 6') as HTMLInputElement).disabled).toBe(true);
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 7') as HTMLInputElement).disabled).toBe(false);
+      expect(screen.getByText(/bấm "Quét lại" rồi đẩy/)).toBeTruthy();
+    });
+
+    it('shows a story with a command at work as waiting, with its badge, and does not let it be picked', () => {
+      h.rows = [row(6, { kind: 'server-busy' })];
+      h.serverJobs = { 6: { status: 'uploading' } };
+      render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+      expect(screen.getByText('Đang đẩy...')).toBeTruthy();
+      expect(screen.getByText(/Đang đẩy lên server/)).toBeTruthy();
+      expect((screen.getByLabelText('Đẩy lên server: Truyện 6') as HTMLInputElement).disabled).toBe(true);
+    });
+
+    it('does not say "0 chương" for a folder that only changed', () => {
+      h.rows = [row(6, { kind: 'server-new', digest: 'd6', newCount: 0 })];
+      render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+      expect(screen.getByText('Đẩy lên server: folder có thay đổi so với lần đẩy trước')).toBeTruthy();
+    });
+
+    it.each([
+      [{ uploads: 2, pushes: 0, locked: 0 }, 'Đã thêm 2 truyện vào hàng đợi upload.', 'status'],
+      [{ uploads: 0, pushes: 3, locked: 0 }, 'Đang đẩy 3 truyện lên server, xem tiến độ ở từng truyện.', 'status'],
+      [{ uploads: 1, pushes: 2, locked: 0 }, 'Đã thêm 1 truyện vào hàng đợi upload. Đang đẩy 2 truyện lên server, xem tiến độ ở từng truyện.', 'status'],
+      [{ uploads: 1, pushes: 0, locked: 2 }, 'Đã thêm 1 truyện vào hàng đợi upload. 2 truyện bị bỏ qua vì đã nổi bảng qua server.', 'status'],
+      [{ uploads: 0, pushes: 0, locked: 2 }, '2 truyện bị bỏ qua vì đã nổi bảng qua server: không có truyện nào được thêm.', 'alert'],
+    ])('tells what pressing the button did: %j', (result, text, role) => {
+      h.enqueue.mockReturnValue(result);
+      render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
+      fireEvent.click(tab(/^(Upload|Đẩy)/));
+      const notice = screen.getByRole(role);
+      expect(notice.textContent).toBe(text);
     });
 
     it('tells in the introduction that a story on the server is pushed there', () => {
@@ -136,4 +174,3 @@ describe('SyncScanModal', () => {
     });
   });
 });
-

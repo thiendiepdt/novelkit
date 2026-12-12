@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { BoardContext } from '../board/boardContextDefs';
 import type { BoardEngine, BoardSnapshot } from '../board/boardEngine';
 import type { BoardAlert } from '../board/boardState';
+import type { StoryView } from '../board/types';
 import { BoardAlerts } from './BoardAlerts';
 
 const ACCOUNT: BoardAlert = {
@@ -13,13 +14,13 @@ const ACCOUNT: BoardAlert = {
 };
 const STORY: BoardAlert = { key: 'story:12', title: 'Nổi bảng qua server đã dừng', body: '“Truyện A”: HTTP 500', bookId: 7 };
 
-function show(alerts: BoardAlert[] | null) {
+function show(alerts: BoardAlert[] | null, stories: Pick<StoryView, 'ttcBookId' | 'account'>[] = [{ ttcBookId: 7, account: 'me' }]) {
   const onRelogin = vi.fn();
   const onOpenBook = vi.fn();
-  const snapshot = alerts && ({ alerts } as BoardSnapshot);
+  const snapshot = alerts && ({ alerts, stories } as BoardSnapshot);
   const { container } = render(
     <BoardContext.Provider value={{ engine: {} as BoardEngine, snapshot }}>
-      <BoardAlerts onRelogin={onRelogin} onOpenBook={onOpenBook} />
+      <BoardAlerts account="me" onRelogin={onRelogin} onOpenBook={onOpenBook} />
     </BoardContext.Provider>,
   );
   return { container, onRelogin, onOpenBook };
@@ -57,5 +58,29 @@ describe('BoardAlerts', () => {
   it('lists every alert, each with its own button', () => {
     show([ACCOUNT, STORY]);
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Đăng nhập lại', 'Mở truyện']);
+  });
+
+  it('does not let the user open a story of another account, and says whose it is', () => {
+    const { onOpenBook } = show([STORY], [{ ttcBookId: 7, account: 'other' }]);
+    const open = screen.getByRole<HTMLButtonElement>('button', { name: 'Mở truyện' });
+    expect(open.disabled).toBe(true);
+    expect(open.title).toBe('Truyện của tài khoản other');
+    expect(screen.getByText('@other')).toBeTruthy();
+    fireEvent.click(open);
+    expect(onOpenBook).not.toHaveBeenCalled();
+  });
+
+  it('shows no account for a story of the active one', () => {
+    show([STORY]);
+    expect(screen.queryByText('@me')).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Mở truyện' }).disabled).toBe(false);
+  });
+
+  it('limits its height and scrolls, so that many alerts never push the list away', () => {
+    const { container } = show([ACCOUNT, STORY]);
+    const box = container.firstElementChild!;
+    expect(box.className).toContain('max-h-');
+    expect(box.className).toContain('overflow-y-auto');
+    expect(box.contains(screen.getByText(STORY.title))).toBe(true);
   });
 });

@@ -128,8 +128,11 @@ describe('useAbandonCheck', () => {
 
   describe('with stories on the update-board server', () => {
     const RUNNING = 'Đang nổi bảng qua server: server tự đăng chương mới';
+    const LAUNCHING = 'Đang đưa truyện lên server nổi bảng: đợi xong rồi mới đăng cách khác được';
     let onServer: Record<number, StoryStatus>;
+    let locks: Record<number, string>;
     const board = {
+      lockReason: vi.fn((id: number) => locks[id] ?? null),
       storyOf: vi.fn((id: number) => (id in onServer ? ({ ttcBookId: id, status: onServer[id] } as StoryView) : undefined)),
     };
     const withBoard = ({ children }: { children: ReactNode }) =>
@@ -137,6 +140,7 @@ describe('useAbandonCheck', () => {
 
     beforeEach(() => {
       onServer = {};
+      locks = {};
       board.storyOf.mockClear();
     });
 
@@ -150,6 +154,27 @@ describe('useAbandonCheck', () => {
       expect(byId[1]).toEqual({ kind: 'invalid', reason: RUNNING });
       expect(byId[4]).toMatchObject({ kind: 'ready' });
       expect(invokeMock).not.toHaveBeenCalledWith('ttc_read_folder_files', { folderPath: '/books/1' });
+    });
+
+    it('leaves a story that is locked but not in the list alone, with the lock text', async () => {
+      locks = { 1: LAUNCHING };
+      const { result } = renderHook(() => useAbandonCheck(), { wrapper: withBoard });
+      await act(() => result.current.runCheck());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+      expect(result.current.rows.find(r => r.book.id === 1)!.state).toEqual({ kind: 'invalid', reason: LAUNCHING });
+      expect(invokeMock).not.toHaveBeenCalledWith('ttc_read_folder_files', { folderPath: '/books/1' });
+    });
+
+    it('does not queue a re-upload of a story that got locked since the check', async () => {
+      const { result } = renderHook(() => useAbandonCheck(), { wrapper: withBoard });
+      await act(() => result.current.runCheck());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+      locks = { 1: LAUNCHING };
+      let count = 0;
+      act(() => { count = result.current.enqueueReup([1, 4]); });
+      expect(count).toBe(1);
+      expect(addJob.mock.calls.map(([o]) => o.book_id)).toEqual([4]);
+      expect(result.current.rows.find(r => r.book.id === 1)!.state).toEqual({ kind: 'invalid', reason: LAUNCHING });
     });
 
     it.each(['paused', 'error', 'caught_up'] as const)('checks a story that the server has %s', async (status) => {
@@ -175,4 +200,3 @@ describe('useAbandonCheck', () => {
     });
   });
 });
-

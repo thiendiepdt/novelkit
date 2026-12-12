@@ -28,6 +28,7 @@ import {
 } from './components';
 import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
+import { fetchAllBooks } from './utils/ttcLists';
 import { useBoard } from './board';
 import { useDrip } from './drip';
 import { BoardAlerts, BoardBookControls, DripBookControls, DripModal } from './components';
@@ -129,11 +130,24 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
     void boardEngine?.refresh();
   }, [chapters, boardEngine]);
 
-  /** Open the story of an alert of the server: it may be on another page of the list, or under a search. */
-  const openBoardBook = (bookId: number) => {
-    const book = books.allBooks.find((b) => b.id === bookId);
-    if (book) handleSelectBook(book);
-    else books.handleSearchChange(boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? '');
+  /** Why the story of an alert of the server could not be opened, shown above the list. */
+  const [openError, setOpenError] = useState<string | null>(null);
+  /**
+   * Open the story of an alert. The loaded list may not have it (another page, another status, a
+   * search), so TTC is asked for all the stories of the account.
+   */
+  const openBoardBook = async (bookId: number) => {
+    setOpenError(null);
+    const known = books.allBooks.find((b) => b.id === bookId);
+    if (known) return handleSelectBook(known);
+    const title = boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? `số ${bookId}`;
+    try {
+      const book = (await fetchAllBooks('ongoing,full,paused')).find((b) => b.id === bookId);
+      if (book) handleSelectBook(book);
+      else setOpenError(`Không tìm thấy truyện “${title}” trên TTC: có thể đã bị xóa hoặc không còn thuộc tài khoản này.`);
+    } catch (e) {
+      setOpenError(`Không mở được truyện “${title}”: ${e instanceof Error && e.message ? e.message : String(e)}`);
+    }
   };
 
   const handleBackToList = useCallback(() => {
@@ -361,7 +375,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
         </div>
       )}
 
-      <BoardAlerts onRelogin={auth.addAccount} onOpenBook={openBoardBook} />
+      <BoardAlerts account={account.username} onRelogin={auth.addAccount} onOpenBook={(id) => void openBoardBook(id)} />
 
       {auth.error && (
         <div className="bg-crimson/10 border border-crimson/30 rounded-lg p-3 mb-3 text-sm text-crimson flex items-center justify-between gap-3">
@@ -419,6 +433,15 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
                 aria-label="Ẩn thông báo"
                 className="text-jade/70 hover:text-jade cursor-pointer"
               >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {openError && (
+            <div role="alert" className="bg-crimson/10 border border-crimson/30 rounded-lg p-3 mb-3 text-sm text-crimson flex items-center justify-between gap-3">
+              <span>{openError}</span>
+              <button onClick={() => setOpenError(null)} aria-label="Ẩn lỗi" className="text-crimson/70 hover:text-crimson cursor-pointer">
                 ✕
               </button>
             </div>
