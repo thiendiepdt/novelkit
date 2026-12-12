@@ -212,6 +212,7 @@ push (folderCheck.ts), saveSettings, pause, resume, remove. The desktop needs an
 Revenue ("Doanh thu", revenue/): RevenueProvider (App, desktop) → RevenueEngine per active account;
 RevenueTicker in the shared Header (today's hoa, counting up) → RevenueModal (days, hours, stories).
 Read from the purchase notifications of TTC, kept as daily totals in revenue/<user>/<YYYY-MM>.json.
+RevenuePage (/doanh-thu, sidebar): stories over a range, sortable, each with its own chart; from that ledger alone.
 
 Mèo Truyện (meotruyen/): useMeoTruyenUpload reads the folder, the site's genres, the TTC poster and
 the source book's labels (sources/), picks the tags those labels name exactly (sourceTags.ts +

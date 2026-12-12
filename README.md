@@ -68,6 +68,10 @@
 - Thêm chương vào folder rồi bấm "Đẩy chương mới" (hoặc "Quét chương mới" cho nhiều truyện). Sửa cài đặt thì bấm "Lưu lên server"; đổi cách chia chương sẽ hỏi trước vì ghi đè chương trên TTC.
 - Phiên đăng nhập TTC hết hạn thì server dừng đăng truyện đó: NovelKit báo trên danh sách truyện, đăng nhập lại là server được gửi phiên mới.
 
+### 📊 Doanh thu *(Desktop only)*
+- Doanh thu từng truyện theo khoảng thời gian, sắp xếp theo hoa, lượt mua hay ngày gần nhất; bấm vào truyện để xem biểu đồ từng ngày.
+- Số liệu đọc từ thông báo mua chương của TTC và lưu trên máy. TTC chỉ giữ khoảng 7 ngày thông báo, nên ngày nào app không kịp đọc sẽ được đánh dấu là thiếu dữ liệu.
+
 ### 📥 Trình quản lý tải xuống (Download Manager) *(Desktop only)*
 - Giao diện theo dõi tiến trình tải toàn bộ dữ liệu chương từ TiemTruyenChu (TTC).
 - Khả năng hủy tải (cancel) an toàn giữa chừng không để lại tiến trình thừa.

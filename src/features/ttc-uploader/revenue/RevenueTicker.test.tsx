@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { RevenueTicker } from './RevenueTicker';
 import { RevenueContext } from './revenueContextDefs';
 import { emptyDay } from './ledger';
@@ -22,11 +23,13 @@ const engine = { loadDay: async () => null, refresh: async () => {} } as unknown
 describe('RevenueTicker', () => {
   it('opens the details outside the header, whose backdrop-filter would trap a fixed overlay', async () => {
     render(
-      <RevenueContext.Provider value={{ engine, snapshot }}>
-        <header>
-          <RevenueTicker />
-        </header>
-      </RevenueContext.Provider>,
+      <MemoryRouter>
+        <RevenueContext.Provider value={{ engine, snapshot }}>
+          <header>
+            <RevenueTicker />
+          </header>
+        </RevenueContext.Provider>
+      </MemoryRouter>,
     );
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Doanh thu hôm nay/ }));
@@ -35,5 +38,11 @@ describe('RevenueTicker', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog.closest('header')).toBeNull();
     expect(dialog.parentElement?.parentElement).toBe(document.body);
+
+    // The page with every story takes over from the dialog.
+    const link = screen.getByRole('link', { name: 'Xem theo truyện' });
+    expect(link.getAttribute('href')).toBe('/doanh-thu');
+    fireEvent.click(link);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

@@ -86,4 +86,25 @@ describe('RevenueEngine', () => {
     await vi.waitFor(() => expect(engine!.getSnapshot().error).toMatch(/hết hạn/));
     expect(engine.getSnapshot().today.hoa).toBe(42);
   });
+
+  it('gives the written days of a range over several months, with today as it stands', async () => {
+    const stats = (hoa: number): DayStats => ({ ...emptyDay(), hoa });
+    const files: Record<string, Record<string, DayStats>> = {
+      '2026-08': { '2026-08-31': stats(1) },
+      '2026-09': { '2026-09-01': stats(2), '2026-09-30': stats(3) },
+      '2026-11': { '2026-11-01': stats(4), '2026-11-02': stats(5) },
+    };
+    const readMonth = vi.fn(async (_account: string, month: string) => files[month] ?? {});
+    const { deps } = makeDeps({ readMonth, fetchPage: async () => html([item(NOW - 1000, 90)], 1) });
+    engine = new RevenueEngine('thiendiepdt', deps);
+    engine.start();
+    await vi.waitFor(() => expect(engine!.getSnapshot().lastSyncAt).toBe(NOW));
+    readMonth.mockClear();
+
+    const hoa = async (from: string, to: string) => Object.entries(await engine!.loadDays(from, to)).map(([key, s]) => [key, s.hoa]);
+    expect(await hoa('2026-09-01', '2026-11-03')).toEqual([['2026-09-01', 2], ['2026-09-30', 3], ['2026-11-01', 4], ['2026-11-02', 5], ['2026-11-03', 90]]);
+    // The running month is at hand: only the others are read.
+    expect(readMonth.mock.calls.map(([, month]) => month)).toEqual(['2026-09', '2026-10']);
+    expect(await hoa('2026-08-31', '2026-09-15')).toEqual([['2026-08-31', 1], ['2026-09-01', 2]]);
+  });
 });

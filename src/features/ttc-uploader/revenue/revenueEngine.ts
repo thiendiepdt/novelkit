@@ -110,6 +110,23 @@ export class RevenueEngine {
     return (await this.deps.readMonth(this.account, monthOf(key)))[key] ?? null;
   }
 
+  /**
+   * The written days from `from` to `to` (day keys, both included), and today as `loadDay` gives it.
+   * Months that are not at hand are read from their files and not kept: a sync may write to them.
+   */
+  async loadDays(from: string, to: string): Promise<Record<string, DayStats>> {
+    const months: string[] = [];
+    for (let month = monthOf(from); month <= monthOf(to); month = monthOf(addDays(`${month}-28`, 4))) months.push(month);
+    const read = await Promise.all(
+      months.map((month) => (this.loadedMonths.has(month) ? this.committed : this.deps.readMonth(this.account, month))),
+    );
+    const days = Object.fromEntries(
+      read.flatMap((stats, i) => Object.entries(stats).filter(([key]) => monthOf(key) === months[i] && key >= from && key <= to)),
+    );
+    const { todayKey, today } = this.snap;
+    return todayKey >= from && todayKey <= to ? { ...days, [todayKey]: today } : days;
+  }
+
   private alive = (gen: number) => gen === this.generation;
 
   private publish(patch: Partial<RevenueSnapshot>) {

@@ -5,6 +5,7 @@ const routeNames: Record<string, string> = {
   '/text-formatter': 'Format Truyện',
   '/chapter-splitter': 'Chia Chương',
   '/ttc-uploader': 'TTC Uploader',
+  '/doanh-thu': 'Doanh thu',
 };
 
 export default function StatusBar() {

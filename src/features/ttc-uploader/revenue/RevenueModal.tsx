@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Flower2, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ChartColumn, Check, ChevronLeft, ChevronRight, Flower2, RefreshCw, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { HourChart } from './HourChart';
 import { useRevenue } from './revenueContextDefs';
 import { dayCoverage, type DayStats } from './ledger';
@@ -118,11 +119,14 @@ export function RevenueModal({ onClose }: RevenueModalProps) {
             Doanh thu
           </h2>
           <span className="text-sm text-text-dim">@{snapshot.account}</span>
+          <Link to="/doanh-thu" onClick={onClose} className="ml-auto flex items-center gap-1.5 text-sm font-medium">
+            <ChartColumn size={15} /> Xem theo truyện
+          </Link>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="ml-auto text-text-dim hover:text-crimson transition-colors w-8 h-8 flex items-center justify-center rounded hover:bg-bg-hover cursor-pointer"
+            className="text-text-dim hover:text-crimson transition-colors w-8 h-8 flex items-center justify-center rounded hover:bg-bg-hover cursor-pointer"
           >
             <X size={18} />
           </button>

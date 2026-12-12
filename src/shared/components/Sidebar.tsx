@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom';
-import { CircleHelp, Home, FileText, Scissors, Upload, Download } from 'lucide-react';
+import { ChartColumn, CircleHelp, Home, FileText, Scissors, Upload, Download } from 'lucide-react';
 import { Tooltip } from './Tooltip';
 import logoUrl from '@/assets/logo.svg';
 
@@ -8,6 +8,7 @@ const navItems = [
   { id: 'text-formatter', icon: <FileText size={20} />, path: '/text-formatter', title: 'Format Truyện' },
   { id: 'chapter-splitter', icon: <Scissors size={20} />, path: '/chapter-splitter', title: 'Chia Chương' },
   { id: 'ttc-uploader', icon: <Upload size={20} />, path: '/ttc-uploader', title: 'TTC Uploader' },
+  { id: 'revenue', icon: <ChartColumn size={20} />, path: '/doanh-thu', title: 'Doanh thu' },
   { id: 'downloads', icon: <Download size={20} />, path: '/downloads', title: 'Quản lý tải xuống' },
   { id: 'guide', icon: <CircleHelp size={20} />, path: '/huong-dan', title: 'Hướng dẫn sử dụng' },
 ];

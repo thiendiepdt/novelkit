@@ -44,7 +44,7 @@ export function ToolsTopic() {
             [<Ui>Format Truyện</Ui>, 'Dán văn bản vào, app xóa khoảng trắng thừa, tách đoạn và báo chữ Trung còn sót', 'Thanh bên trái'],
             [<Ui>Chia Chương</Ui>, 'Cắt chương dài thành nhiều phần để tự copy đi nơi khác', 'Thanh bên trái'],
             [<Ui>Tải toàn bộ chương</Ui>, 'Lấy hết chương của một truyện trên TTC về máy thành file .txt', 'Trang quản lý chương, tab đầu tiên'],
-            ['Doanh thu', 'Số hoa kiếm được hôm nay và theo từng truyện', 'Ô “Hôm nay … hoa” ở góc trên, bấm vào để xem chi tiết'],
+            [<Ui>Doanh thu</Ui>, 'Xem truyện nào bán được nhiều, biểu đồ từng ngày của từng truyện', 'Thanh bên trái. Riêng hôm nay thì bấm ô “Hôm nay … hoa” ở góc trên'],
             [<Ui>Mèo Truyện</Ui>, 'Đưa truyện nữ lên meotruyen.com thành bản nháp', 'Nút tím cạnh truyện nữ, cần token riêng'],
           ]}
         />

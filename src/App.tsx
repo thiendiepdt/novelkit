@@ -13,7 +13,7 @@ import { UploadQueueProvider } from '@/shared/context/UploadQueueContext';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { SettingsModalProvider } from '@/features/settings/context/SettingsModalContext';
 import { SettingsOverlay } from '@/features/settings/SettingsPage';
-import { RevenueProvider } from '@/features/ttc-uploader/revenue';
+import { RevenuePage, RevenueProvider } from '@/features/ttc-uploader/revenue';
 import { BoardProvider } from '@/features/ttc-uploader/board';
 import { EndedDripReminder } from '@/features/ttc-uploader/components/EndedDripNotice';
 
@@ -52,6 +52,7 @@ function App() {
       <Route path="/text-formatter" element={<TextFormatterPage />} />
       <Route path="/chapter-splitter" element={<ChapterSplitterPage />} />
       <Route path="/ttc-uploader" element={<TtcUploaderPage />} />
+      <Route path="/doanh-thu" element={<RevenuePage />} />
       <Route path="/downloads" element={<DownloadsPage />} />
       <Route path="/huong-dan/:topic?" element={<GuidePage />} />
     </Routes>
