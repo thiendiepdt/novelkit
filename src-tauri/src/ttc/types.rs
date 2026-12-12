@@ -155,14 +155,6 @@ pub struct UploadChapterPayload {
     pub serial_chunks_per_day: i32,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct UploadChapterResponse {
-    pub success: bool,
-    pub message: Option<String>,
-    #[serde(rename = "newNonce")]
-    pub new_nonce: Option<String>,
-}
-
 #[derive(Debug, Serialize)]
 pub struct UploadChapterItem {
     pub index: usize,

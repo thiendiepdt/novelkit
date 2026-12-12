@@ -124,6 +124,7 @@ async fn ttc_fetch_upload_tokens(
     session: &str,
     user_agent: &str,
     book_id: i64,
+    cancel: Option<&AtomicBool>,
 ) -> Result<(String, String), String> {
     let mut attempt = 1;
     loop {
@@ -137,7 +138,16 @@ async fn ttc_fetch_upload_tokens(
                     TOKEN_ATTEMPTS,
                     msg
                 );
-                sleep(std::time::Duration::from_secs(3 * attempt)).await;
+                // Sleep in 1s steps so a cancel is seen within a second.
+                for _ in 0..3 * attempt {
+                    if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                        return Err("Bị hủy bởi người dùng".to_string());
+                    }
+                    sleep(std::time::Duration::from_secs(1)).await;
+                }
+                if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+                    return Err("Bị hủy bởi người dùng".to_string());
+                }
                 attempt += 1;
             }
             Err((msg, transient)) => {
@@ -239,7 +249,9 @@ pub async fn ttc_upload_chapters(
 
     // Fetch Tokens
     let (mut csrf_token, upload_nonce) =
-        match ttc_fetch_upload_tokens(&client, &base_url, &session, &ua, options.book_id).await {
+        match ttc_fetch_upload_tokens(&client, &base_url, &session, &ua, options.book_id, None)
+            .await
+        {
             Ok(tokens) => tokens,
             Err(e) => return Err(e),
         };
@@ -309,6 +321,11 @@ pub async fn ttc_upload_chapters(
         let mut refetches = 0u32;
         let mut waits = 0u32;
         let batch_failure: Option<String> = loop {
+            // No request is sent after a cancel (also covers a cancel during a token refetch).
+            if cancel_flag.load(Ordering::SeqCst) {
+                log::info!("Upload job {} cancelled by user", job_id);
+                return Err("Bị hủy bởi người dùng".to_string());
+            }
             let resp = match client
                 .post(&url)
                 .header("Cookie", format!("session={}", session))
@@ -336,7 +353,17 @@ pub async fn ttc_upload_chapters(
             };
 
             let status = resp.status();
-            let body_text = resp.text().await.unwrap_or_default();
+            // A body lost mid-read is a lost answer: never count it as posted.
+            let body_text = match resp.text().await {
+                Ok(text) => text,
+                Err(e) => {
+                    log::error!("Reading the reply of batch {} failed: {}", chunk_idx + 1, e);
+                    break Some(format!(
+                        "{}: Lỗi đọc câu trả lời của TTC",
+                        chapter_range_label(chunk)
+                    ));
+                }
+            };
 
             match read_batch_reply(status, &body_text) {
                 BatchReply::Posted { nonce } => {
@@ -365,7 +392,7 @@ pub async fn ttc_upload_chapters(
                     } else {
                         log::warn!("HTTP {}. Chờ {}s...", status.as_u16(), wait_secs);
                         (
-                            format!("HTTP 429 - Tạm dừng chờ {}s...", wait_secs),
+                            format!("HTTP {} - Tạm dừng chờ {}s...", status.as_u16(), wait_secs),
                             Some("Đang đăng chương quá nhanh".to_string()),
                         )
                     };
@@ -392,27 +419,45 @@ pub async fn ttc_upload_chapters(
                     }
                 }
                 BatchReply::TokenRejected => {
+                    let detail = describe_rejection(status, &body_text);
                     if refetches >= TOKEN_REFETCH_MAX {
+                        log::warn!(
+                            "Batch {}: TTC keeps rejecting the upload tokens: {}",
+                            chunk_idx + 1,
+                            detail
+                        );
                         break Some(format!(
-                            "{}: TTC liên tục từ chối token",
-                            chapter_range_label(chunk)
+                            "{}: TTC liên tục từ chối token ({})",
+                            chapter_range_label(chunk),
+                            detail
                         ));
                     }
                     refetches += 1;
                     log::warn!(
-                        "Batch {}: TTC rejected the upload tokens, fetching new ones ({}/{})",
+                        "Batch {}: TTC rejected the upload tokens ({}), fetching new ones ({}/{})",
                         chunk_idx + 1,
+                        detail,
                         refetches,
                         TOKEN_REFETCH_MAX
                     );
-                    match ttc_fetch_upload_tokens(&client, &base_url, &session, &ua, options.book_id)
-                        .await
+                    match ttc_fetch_upload_tokens(
+                        &client,
+                        &base_url,
+                        &session,
+                        &ua,
+                        options.book_id,
+                        Some(&cancel_flag),
+                    )
+                    .await
                     {
                         Ok((new_csrf, new_nonce)) => {
                             csrf_token = new_csrf;
                             current_nonce = new_nonce;
                         }
                         Err(e) => {
+                            if cancel_flag.load(Ordering::SeqCst) {
+                                return Err("Bị hủy bởi người dùng".to_string());
+                            }
                             break Some(format!("{}: {}", chapter_range_label(chunk), e));
                         }
                     }
@@ -508,24 +553,37 @@ enum BatchReply {
 /// Decide what a batch answer means. Same rules as the server's `isTokenRejection` /
 /// `parseWaitSeconds`; a 2xx that is not JSON counts as posted.
 fn read_batch_reply(status: reqwest::StatusCode, body: &str) -> BatchReply {
-    let parsed = serde_json::from_str::<UploadChapterResponse>(body).ok();
-
     if status.is_success() {
-        let Some(json) = parsed else {
-            return BatchReply::Posted { nonce: None };
-        };
-        if json.success {
-            return BatchReply::Posted { nonce: json.new_nonce };
+        // After a session expires TTC answers with its login page as a 200.
+        if body.trim_start().starts_with('<') {
+            return BatchReply::Refused(
+                "TTC trả về trang web thay vì kết quả, có thể phiên đăng nhập đã hết hạn".into(),
+            );
         }
-        let message = json.message.unwrap_or_default();
+        let json = match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(v) if v.is_object() => v,
+            // Empty or plain text: posted, as before.
+            _ => return BatchReply::Posted { nonce: None },
+        };
+        // A JSON object is posted only on an explicit `success: true`.
+        if json.get("success").and_then(|s| s.as_bool()) == Some(true) {
+            let nonce = json.get("newNonce").and_then(|n| n.as_str()).map(str::to_string);
+            return BatchReply::Posted { nonce };
+        }
+        let message = json
+            .get("message")
+            .and_then(|m| m.as_str())
+            .unwrap_or_default()
+            .to_string();
         if let Some(secs) = parse_wait_seconds(&message) {
             return BatchReply::Wait(secs);
         }
         if is_token_rejection(status, &message) {
             return BatchReply::TokenRejected;
         }
+        // Never fall back to the raw body: it may carry a nonce.
         return BatchReply::Refused(if message.trim().is_empty() {
-            truncate_chars(body, 200)
+            "TTC từ chối khối chương".to_string()
         } else {
             message
         });
@@ -545,6 +603,18 @@ fn read_batch_reply(status: reqwest::StatusCode, body: &str) -> BatchReply {
         return BatchReply::TokenRejected;
     }
     BatchReply::Refused(describe_http_failure(status, body))
+}
+
+/// Status and message of a rejection for the log and the final error (never tokens).
+fn describe_rejection(status: reqwest::StatusCode, body: &str) -> String {
+    if status.is_success() {
+        match extract_server_message(body) {
+            Some(msg) => format!("HTTP {} - {}", status.as_u16(), msg),
+            None => format!("HTTP {}", status.as_u16()),
+        }
+    } else {
+        describe_http_failure(status, body)
+    }
 }
 
 /// Seconds from "chờ Ns" in TTC's text.
@@ -602,7 +672,9 @@ fn describe_http_failure(status: reqwest::StatusCode, body: &str) -> String {
         return format!("HTTP {} - {}", status.as_u16(), msg);
     }
     let trimmed = body.trim();
-    if trimmed.is_empty() || trimmed.starts_with('<') {
+    // HTML pages and JSON without a message are not worth showing (JSON may carry a nonce).
+    let is_json = serde_json::from_str::<serde_json::Value>(trimmed).is_ok_and(|v| v.is_object() || v.is_array());
+    if trimmed.is_empty() || trimmed.starts_with('<') || is_json {
         format!("HTTP {}", status)
     } else {
         format!("HTTP {} - {}", status.as_u16(), truncate_chars(trimmed, 200))
@@ -686,8 +758,56 @@ mod upload_failure_tests {
     }
 
     #[test]
-    fn reply_non_json_2xx_counts_as_posted() {
-        assert_eq!(reply(200, "<html>"), BatchReply::Posted { nonce: None });
+    fn reply_plain_2xx_counts_as_posted() {
+        assert_eq!(reply(200, ""), BatchReply::Posted { nonce: None });
+        assert_eq!(reply(200, "OK"), BatchReply::Posted { nonce: None });
+    }
+
+    #[test]
+    fn reply_html_2xx_is_a_refusal() {
+        let expected = BatchReply::Refused(
+            "TTC trả về trang web thay vì kết quả, có thể phiên đăng nhập đã hết hạn".into(),
+        );
+        assert_eq!(reply(200, "<html>"), expected);
+        assert_eq!(reply(200, "  \n<!DOCTYPE html>"), expected);
+    }
+
+    #[test]
+    fn reply_2xx_object_without_success_true_is_never_posted() {
+        assert_eq!(reply(200, r#"{"message":"Vui lòng chờ 45s"}"#), BatchReply::Wait(45));
+        assert_eq!(reply(200, r#"{"message":"CSRF token sai"}"#), BatchReply::TokenRejected);
+        assert_eq!(
+            reply(200, r#"{"error":"boom"}"#),
+            BatchReply::Refused("TTC từ chối khối chương".into())
+        );
+        assert_eq!(
+            reply(200, r#"{"success":false,"message":{"a":1}}"#),
+            BatchReply::Refused("TTC từ chối khối chương".into())
+        );
+        assert_eq!(
+            reply(200, r#"{"success":false,"newNonce":5}"#),
+            BatchReply::Refused("TTC từ chối khối chương".into())
+        );
+        assert_eq!(
+            reply(200, r#"{"success":"true"}"#),
+            BatchReply::Refused("TTC từ chối khối chương".into())
+        );
+    }
+
+    #[test]
+    fn reply_success_with_non_string_nonce_keeps_nonce() {
+        assert_eq!(
+            reply(200, r#"{"success":true,"newNonce":5}"#),
+            BatchReply::Posted { nonce: None }
+        );
+    }
+
+    #[test]
+    fn reply_refusal_never_echoes_the_raw_body() {
+        let r = reply(200, r#"{"success":false,"newNonce":"SECRET"}"#);
+        assert!(!format!("{:?}", r).contains("SECRET"));
+        let r = reply(500, r#"{"newNonce":"SECRET"}"#);
+        assert_eq!(r, BatchReply::Refused("HTTP 500 Internal Server Error".into()));
     }
 
     #[test]
