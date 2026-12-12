@@ -4,6 +4,9 @@ import type { ReactNode } from 'react';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { UploadQueueContext } from '@/shared/context/UploadQueueContext';
 import { useAbandonCheck } from './useAbandonCheck';
+import { BoardContext } from '../board/boardContextDefs';
+import type { BoardEngine } from '../board/boardEngine';
+import type { StoryStatus, StoryView } from '../board/types';
 import type { TtcStory, UploadOptions } from '../types';
 
 const invokeMock = vi.fn();
@@ -122,4 +125,54 @@ describe('useAbandonCheck', () => {
     const row = result.current.rows.find(r => r.book.id === 1)!;
     expect(row.state).toMatchObject({ kind: 'invalid', reason: expect.stringContaining('bỏ qua 5 chương') });
   });
+
+  describe('with stories on the update-board server', () => {
+    const RUNNING = 'Đang nổi bảng qua server: server tự đăng chương mới';
+    let onServer: Record<number, StoryStatus>;
+    const board = {
+      storyOf: vi.fn((id: number) => (id in onServer ? ({ ttcBookId: id, status: onServer[id] } as StoryView) : undefined)),
+    };
+    const withBoard = ({ children }: { children: ReactNode }) =>
+      wrapper({ children: <BoardContext.Provider value={{ engine: board as unknown as BoardEngine, snapshot: null }}>{children}</BoardContext.Provider> });
+
+    beforeEach(() => {
+      onServer = {};
+      board.storyOf.mockClear();
+    });
+
+    it('leaves a story that the server is running alone, and checks the others as usual', async () => {
+      onServer = { 1: 'running', 4: 'caught_up' };
+      const { result } = renderHook(() => useAbandonCheck(), { wrapper: withBoard });
+      await act(() => result.current.runCheck());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+
+      const byId = Object.fromEntries(result.current.rows.map(r => [r.book.id, r.state]));
+      expect(byId[1]).toEqual({ kind: 'invalid', reason: RUNNING });
+      expect(byId[4]).toMatchObject({ kind: 'ready' });
+      expect(invokeMock).not.toHaveBeenCalledWith('ttc_read_folder_files', { folderPath: '/books/1' });
+    });
+
+    it.each(['paused', 'error', 'caught_up'] as const)('checks a story that the server has %s', async (status) => {
+      onServer = { 1: status };
+      const { result } = renderHook(() => useAbandonCheck(), { wrapper: withBoard });
+      await act(() => result.current.runCheck());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+      expect(result.current.rows.find(r => r.book.id === 1)!.state).toMatchObject({ kind: 'ready' });
+    });
+
+    it('does not queue a re-upload of a story that the server is running by now', async () => {
+      const { result } = renderHook(() => useAbandonCheck(), { wrapper: withBoard });
+      await act(() => result.current.runCheck());
+      await waitFor(() => expect(result.current.checking).toBe(false));
+
+      onServer = { 1: 'running' };
+      let count = 0;
+      act(() => { count = result.current.enqueueReup([1, 4]); });
+      expect(count).toBe(1);
+      expect(addJob.mock.calls.map(([o]) => o.book_id)).toEqual([4]);
+      expect(result.current.rows.find(r => r.book.id === 1)!.state).toEqual({ kind: 'invalid', reason: RUNNING });
+      expect(result.current.jobIds).toEqual({ 4: 'job-4' });
+    });
+  });
 });
+

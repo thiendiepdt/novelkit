@@ -22,6 +22,9 @@ const DEFAULT_PACE: Pace = { initialBatch: 100, perTurn: 1 };
 /** Said of a command that waits for those of other stories: the engine has no step to show for it. */
 const QUEUED = 'Thao tác trước đó đang đợi tới lượt';
 
+/** Said of a push whose story left the server. */
+const GONE = 'Truyện không còn trên server nên chưa đẩy gì. Muốn đăng tiếp thì đưa truyện lên server lại.';
+
 /** What sends the folder: the button that was pressed, whatever becomes of the story meanwhile. */
 type Publish = 'launch' | 'push';
 
@@ -209,7 +212,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
 
   const publishBlock = story
     ? unsaved
-      ? 'Lưu hoặc hoàn tác cài đặt trước'
+      ? 'Lưu hoặc hoàn tác cài đặt trước rồi mới đẩy chương mới được'
       : null
     : uploadBusy
       ? 'Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước'
@@ -256,7 +259,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     if (engine.storyOf(book.id)) {
       tell(pushedText(await engine.push(book.id, digest)));
     } else if (action === 'push') {
-      tell('Truyện không còn trên server nên chưa đẩy gì. Muốn đăng tiếp thì đưa truyện lên server lại.', true);
+      tell(GONE, true);
     } else if (here.current) {
       await engine.launch({ bookId: book.id, title: book.title, account, ...pace, digest });
       tell('Đã đưa truyện lên server');
@@ -270,6 +273,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     run(async () => {
       const check = await engine.check(book.id, account);
       if (check.kind === 'invalid') return tell(check.reason, true);
+      // Before the risks: there is nothing to push to, so nothing to ask about.
+      if (action === 'push' && !engine.storyOf(book.id)) return tell(GONE, true);
       if (check.kind === 'same') return tell('Folder không có gì mới so với lần đẩy trước');
       const risks = riskTexts(check);
       if (risks.length === 0) await send(action, check.digest);
@@ -506,8 +511,12 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
           <Loader2 size={12} className="motion-safe:animate-spin" /> {step}
         </p>
       )}
-      {message && (
-        <p role={message.error ? 'alert' : 'status'} className={`text-[11px] break-words ${message.error ? 'text-crimson' : 'text-jade'}`}>
+      {/* Always in the page, so that the text put in it is announced */}
+      <p role="status" className={message && !message.error ? 'text-[11px] break-words text-jade' : 'sr-only'}>
+        {message && !message.error ? message.text : null}
+      </p>
+      {message?.error && (
+        <p role="alert" className="text-[11px] break-words text-crimson">
           {message.text}
         </p>
       )}

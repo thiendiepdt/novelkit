@@ -6,15 +6,17 @@ import { UploadQueueContext } from '@/shared/context/UploadQueueContext';
 import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import { BoardContext } from './board/boardContextDefs';
 import type { BoardEngine, BoardSnapshot } from './board/boardEngine';
-import type { BoardBookControls, UploadToolbar } from './components';
+import type { StoryView } from './board/types';
+import type { BoardAlerts, BoardBookControls, UploadToolbar } from './components';
 import { DripContext } from './drip/dripContextDefs';
 import type { DripSnapshot } from './drip/dripEngine';
 import type { TtcStory } from './types';
 import TtcUploaderPage from './TtcUploaderPage';
 
 vi.mock('@/shared/utils/platform', () => ({ isTauri: () => true }));
+const addAccount = vi.fn();
 vi.mock('./hooks/useTtcAuth', () => ({
-  useTtcAuth: () => ({ active: { username: 'me', displayName: 'Me', needsLogin: false, loggedInAt: 1 }, accounts: [] }),
+  useTtcAuth: () => ({ active: { username: 'me', displayName: 'Me', needsLogin: false, loggedInAt: 1 }, accounts: [], addAccount }),
 }));
 const BOOK = { id: 7, title: 'Truyện A' } as TtcStory;
 vi.mock('./hooks/useTtcBooks', () => ({ useTtcBooks: () => ({ allBooks: [BOOK], booksLimit: 20, currentPage: 1 }) }));
@@ -28,8 +30,17 @@ vi.mock('./components', async (original) => {
   const none = Object.fromEntries(Object.keys(await original<object>()).map((name) => [name, () => null]));
   return {
     ...none,
-    BookCard: ({ book, onResync }: { book: TtcStory; onResync: (book: TtcStory) => void }) => (
-      <button onClick={() => onResync(book)}>{book.title}</button>
+    BookCard: ({ book, onResync, boardStory }: { book: TtcStory; onResync: (book: TtcStory) => void; boardStory?: StoryView }) => (
+      <>
+        <button onClick={() => onResync(book)}>{book.title}</button>
+        <p data-testid="card">{boardStory ? `server ${boardStory.status}` : 'no server'}</p>
+      </>
+    ),
+    BoardAlerts: ({ onRelogin, onOpenBook }: ComponentProps<typeof BoardAlerts>) => (
+      <>
+        <button onClick={onRelogin}>đăng nhập lại</button>
+        <button onClick={() => onOpenBook(7)}>mở truyện 7</button>
+      </>
     ),
     BookDetailHeader: ({ onBack }: { onBack: () => void }) => <button onClick={onBack}>Quay lại</button>,
     UploadToolbar: ({ uploadMode, uploadModeLock, onUploadModeChange, modeControls }: ComponentProps<typeof UploadToolbar>) => (
@@ -50,17 +61,18 @@ interface World {
   lock?: string | null;
   plans?: { bookId: number; status: string }[];
   job?: Pick<UploadJob, 'status' | 'silent'>;
+  stories?: Pick<StoryView, 'ttcBookId' | 'status'>[];
 }
 
 function open(first: World = {}) {
   const refresh = vi.fn(async () => {});
-  const App = ({ lock = null, plans = [], job }: World) => (
+  const App = ({ lock = null, plans = [], job, stories = [] }: World) => (
     <SettingsProvider>
       <UploadQueueContext.Provider
         value={{ jobs: [], getJobForBook: () => job } as unknown as ComponentProps<typeof UploadQueueContext.Provider>['value']}
       >
         <BoardContext.Provider
-          value={{ engine: { refresh, lockReason: () => lock } as unknown as BoardEngine, snapshot: { stories: [] } as unknown as BoardSnapshot }}
+          value={{ engine: { refresh, lockReason: () => lock } as unknown as BoardEngine, snapshot: { stories } as unknown as BoardSnapshot }}
         >
           <DripContext.Provider value={{ engine: null, snapshot: { plans } as unknown as DripSnapshot }}>
             <TtcUploaderPage />
@@ -77,11 +89,34 @@ const click = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const toolbar = () => screen.getByTestId('toolbar').textContent;
 const controls = () => screen.queryByTestId('controls')?.textContent;
 
+const card = () => screen.getByTestId('card').textContent;
+
 const PLAN = { bookId: 7, status: 'running' };
 const LOCK = 'trên server';
 
 describe('TtcUploaderPage: how the open story is published', () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    addAccount.mockClear();
+  });
+
+  it('gives each card the story the server has of its book', () => {
+    const { show } = open();
+    expect(card()).toBe('no server');
+    show({ stories: [{ ttcBookId: 7, status: 'paused' }] });
+    expect(card()).toBe('server paused');
+    show({ stories: [{ ttcBookId: 8, status: 'paused' }] });
+    expect(card()).toBe('no server');
+  });
+
+  it('logs in again from an alert, and opens the story of an alert', () => {
+    const { refresh } = open();
+    click('đăng nhập lại');
+    expect(addAccount).toHaveBeenCalledTimes(1);
+    click('mở truyện 7');
+    expect(toolbar()).toBe('now | null');
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
 
   it('asks the server once each time a story is opened', () => {
     const { refresh, show } = open();

@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useSettingsContext } from '@/features/settings/context/SettingsContext';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
+import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import type { ChapterFile } from '@/features/chapter-splitter/utils/splitter';
 import type { ParsedChapter, TtcStory, UploadOptions } from '../types';
 import { applyChapterPrices, parseOptionsFromSettings } from '../utils/localChapters';
@@ -9,6 +10,10 @@ import { createChapterParser, type ChapterParser } from '../utils/chapterParser'
 import { compareChapters, planSync } from '../utils/syncCompare';
 import { fetchAllBooks, fetchAllChapters } from '../utils/ttcLists';
 import { useDrip } from '../drip';
+import { useBoard } from '../board';
+import { describeBoardError } from '../board/client';
+import type { FolderCheck } from '../board/folderCheck';
+import { BoardApiError } from '../board/types';
 
 /** Every status a story can have in the list: a sync applies to all of them. */
 const ALL_STATUSES = 'ongoing,full,paused';
@@ -32,7 +37,19 @@ export type SyncRowState =
       toIndex: number;
       newCount: number;
       firstDiff: { local: string; remote: string };
-    };
+    }
+  /** A story the server publishes: its folder is pushed to the server, never to TTC. */
+  | { kind: 'server-new'; digest: string; newCount: number }
+  /** Pushing it overwrites chapters on TTC, or the server loses chapters it keeps. */
+  | { kind: 'server-changed'; digest: string; overwrite: ReadyCheck['overwrite']; shrink: ReadyCheck['shrink'] };
+
+type ReadyCheck = Extract<FolderCheck, { kind: 'ready' }>;
+
+/** How far the push of a story to the server got. */
+export interface ServerJob {
+  status: UploadJob['status'];
+  error?: string;
+}
 
 export interface SyncRow {
   book: TtcStory;
@@ -68,6 +85,7 @@ export function useSyncScan(account?: string | null) {
   const { getSettingsForBook, bookSettings } = useSettingsContext();
   const { addJob } = useUploadQueueContext();
   const { snapshot: drip } = useDrip();
+  const { engine } = useBoard();
   // Stories dripping to stay on the update board: uploading their new chapters at once would end that.
   const dripRef = useRef(drip);
   useEffect(() => {
@@ -82,6 +100,10 @@ export function useSyncScan(account?: string | null) {
   const [error, setError] = useState<string | null>(null);
   /** book id → id of the upload job queued from here */
   const [jobIds, setJobIds] = useState<Record<number, string>>({});
+  /** book id → how the push to the server went */
+  const [serverJobs, setServerJobs] = useState<Record<number, ServerJob>>({});
+  /** The pushes to the server go one after another, also across calls of `enqueue`. */
+  const pushChainRef = useRef<Promise<void>>(Promise.resolve());
 
   // A new run (or unmount) makes the results of an older run stale.
   const runIdRef = useRef(0);
@@ -103,7 +125,29 @@ export function useSyncScan(account?: string | null) {
     [],
   );
 
+  /** A story the server publishes: the engine compares its folder with the server and with TTC. */
+  const scanServerBook = useCallback(async (book: TtcStory): Promise<SyncRowState> => {
+    let check: FolderCheck;
+    try {
+      check = await engine!.check(book.id, account ?? '');
+    } catch (e) {
+      return { kind: 'invalid', reason: describeBoardError(e) };
+    }
+    if (check.kind === 'invalid') return { kind: 'invalid', reason: check.reason };
+    if (check.kind === 'same') return { kind: 'synced', localCount: check.originals, remoteExtra: 0 };
+    const { digest, newCount, overwrite, shrink } = check;
+    return overwrite || shrink
+      ? { kind: 'server-changed', digest, overwrite, shrink }
+      : { kind: 'server-new', digest, newCount };
+  }, [engine, account]);
+
   const scanBook = useCallback(async (book: TtcStory): Promise<SyncRowState> => {
+    if (engine) {
+      // Before everything: a story the server publishes is never given to TTC, dripping or not.
+      if (engine.storyOf(book.id)) return scanServerBook(book);
+      const lock = engine.lockReason(book.id);
+      if (lock !== null) return { kind: 'invalid', reason: lock };
+    }
     if (dripRef.current?.plans.some(p => p.bookId === book.id)) {
       return { kind: 'invalid', reason: 'Đang nổi trên bảng cập nhật: chương mới được đăng nhỏ giọt, không đăng một lượt' };
     }
@@ -158,7 +202,7 @@ export function useSyncScan(account?: string | null) {
       newCount: plan.newCount,
       firstDiff: { local: diff?.local.title ?? '', remote: diff?.remote?.title ?? '' },
     };
-  }, [folderOf]);
+  }, [folderOf, engine, scanServerBook]);
 
   const runScan = useCallback(async () => {
     const runId = ++runIdRef.current;
@@ -167,8 +211,12 @@ export function useSyncScan(account?: string | null) {
     setCheckedCount(0);
     setNoFolderCount(0);
     setJobIds({});
+    setServerJobs({});
     setLoadingBooks(true);
 
+    // Asked first, and settled before the first story: what the server publishes decides how it is scanned.
+    // It never rejects: a failed refresh leaves the last known list, which still locks.
+    const refreshed = engine?.refresh();
     let books: TtcStory[];
     try {
       books = await fetchAllBooks(ALL_STATUSES);
@@ -179,6 +227,7 @@ export function useSyncScan(account?: string | null) {
       }
       return;
     }
+    await refreshed;
     if (runId !== runIdRef.current) return;
 
     // Only a folder picked for this very book counts: another book's chapters must never go up here.
@@ -198,21 +247,69 @@ export function useSyncScan(account?: string | null) {
       setState(row.book.id, state);
       setCheckedCount(c => c + 1);
     }
-  }, [scanBook, folderOf]);
+  }, [scanBook, folderOf, engine]);
 
-  /** Queue the upload of each selected story that has something to upload. */
+  /** Push the stories one after another; a failure is told on its row and the next one still goes. */
+  const pushToServer = useCallback((pushes: { bookId: number; digest: string }[]) => {
+    const runId = runIdRef.current;
+    // A new scan (or closing the modal) hides what happens to the old rows, not the pushes themselves.
+    const setJob = (bookId: number, job: ServerJob) => {
+      if (runId === runIdRef.current) setServerJobs(prev => ({ ...prev, [bookId]: job }));
+    };
+    pushChainRef.current = pushChainRef.current.then(async () => {
+      for (const { bookId, digest } of pushes) {
+        setJob(bookId, { status: 'uploading' });
+        try {
+          await engine!.push(bookId, digest);
+          setJob(bookId, { status: 'done' });
+        } catch (e) {
+          // The digest works once: the engine says when the folder has to be checked again.
+          const again = e instanceof BoardApiError && (e.code === 'check_again' || e.code === 'other_story');
+          const error = describeBoardError(e);
+          setJob(bookId, { status: 'error', error: again ? `${error} (bấm "Quét lại" rồi đẩy)` : error });
+        }
+      }
+    });
+  }, [engine]);
+
+  /**
+   * Queue the upload of each selected story that has something to upload. Stories of the server
+   * are pushed to it instead. A story that the server took since the scan is skipped.
+   */
   const enqueue = useCallback((bookIds: number[]) => {
     const queued: Record<number, string> = {};
+    const pushes: { bookId: number; digest: string }[] = [];
+    const locked: Record<number, string> = {};
     for (const row of rows) {
+      const { state } = row;
       if (!bookIds.includes(row.book.id)) continue;
-      if (row.state.kind !== 'new' && row.state.kind !== 'changed') continue;
-      queued[row.book.id] = addJob({ ...row.state.options, account: account || undefined }, syncJobTitle(row));
+      if (state.kind === 'server-new' || state.kind === 'server-changed') {
+        // Waiting, running or done: not again. A failed one can go again.
+        const status = serverJobs[row.book.id]?.status;
+        if (engine && (!status || status === 'error')) pushes.push({ bookId: row.book.id, digest: state.digest });
+        continue;
+      }
+      if (state.kind !== 'new' && state.kind !== 'changed') continue;
+      // Looked at again: the story may have gone to the server since the scan.
+      const lock = engine?.lockReason(row.book.id) ?? null;
+      if (lock !== null) {
+        locked[row.book.id] = lock;
+        continue;
+      }
+      queued[row.book.id] = addJob({ ...state.options, account: account || undefined }, syncJobTitle(row));
+    }
+    if (Object.keys(locked).length > 0) {
+      setRows(prev => prev.map(r => (r.book.id in locked ? { ...r, state: { kind: 'invalid', reason: locked[r.book.id] } } : r)));
     }
     setJobIds(prev => ({ ...prev, ...queued }));
-    return Object.keys(queued).length;
-  }, [rows, addJob, account]);
+    if (pushes.length > 0) {
+      setServerJobs(prev => ({ ...prev, ...Object.fromEntries(pushes.map(p => [p.bookId, { status: 'pending' } as ServerJob])) }));
+      pushToServer(pushes);
+    }
+    return Object.keys(queued).length + pushes.length;
+  }, [rows, addJob, account, engine, serverJobs, pushToServer]);
 
   const checking = loadingBooks || (rows.length > 0 && checkedCount < rows.length);
 
-  return { rows, loadingBooks, checking, checkedCount, noFolderCount, error, jobIds, runScan, enqueue };
+  return { rows, loadingBooks, checking, checkedCount, noFolderCount, error, jobIds, serverJobs, runScan, enqueue };
 }

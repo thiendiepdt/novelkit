@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ListOrdered, Loader2, RefreshCw, ScanSearch, Upload } from 'lucide-react';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
 import type { UploadJob } from '@/shared/context/uploadQueueDefs';
-import { useSyncScan, type SyncRow } from '../hooks/useSyncScan';
+import { useSyncScan, type ServerJob, type SyncRow, type SyncRowState } from '../hooks/useSyncScan';
 import type { TtcStory } from '../types';
 
 interface SyncScanModalProps {
@@ -20,6 +20,14 @@ const JOB_BADGE: Record<UploadJob['status'], { label: string; className: string 
   error: { label: 'Lỗi', className: 'border-crimson/40 bg-crimson/10 text-crimson' },
 };
 
+/** A push to the server is not an upload to TTC: its words differ. */
+const SERVER_JOB_LABEL: Record<UploadJob['status'], string> = {
+  pending: 'Đang chờ',
+  uploading: 'Đang đẩy...',
+  done: 'Đã đẩy',
+  error: 'Lỗi',
+};
+
 type SyncFilter = 'all' | 'new' | 'changed' | 'synced' | 'invalid';
 
 const FILTERS: { value: SyncFilter; label: string; countClass: string }[] = [
@@ -30,8 +38,15 @@ const FILTERS: { value: SyncFilter; label: string; countClass: string }[] = [
   { value: 'invalid', label: 'Lỗi', countClass: 'text-crimson/90' },
 ];
 
-const hasUpload = (row: SyncRow) => row.state.kind === 'new' || row.state.kind === 'changed';
-const inFilter = (row: SyncRow, filter: SyncFilter) => filter === 'all' || row.state.kind === filter;
+/** Whether the row is pushed to the server instead of uploaded to TTC. */
+const isServerRow = (state: SyncRowState) => state.kind === 'server-new' || state.kind === 'server-changed';
+const hasUpload = (row: SyncRow) => row.state.kind === 'new' || row.state.kind === 'changed' || isServerRow(row.state);
+/** The tab a row belongs to: a push to the server sits with the upload it replaces. */
+const FILTER_OF: Partial<Record<SyncRow['state']['kind'], SyncFilter>> = { 'server-new': 'new', 'server-changed': 'changed' };
+const inFilter = (row: SyncRow, filter: SyncFilter) =>
+  filter === 'all' || (FILTER_OF[row.state.kind] ?? row.state.kind) === filter;
+/** Only the stories with just new chapters are preselected. */
+const preselected = (row: SyncRow) => row.state.kind === 'new' || row.state.kind === 'server-new';
 
 /**
  * "Quét chương mới": every story with a folder, compared with its chapters on TTC. Stories
@@ -39,7 +54,7 @@ const inFilter = (row: SyncRow, filter: SyncFilter) => filter === 'all' || row.s
  * from the folder are listed but left for the user to pick (overwrite from the first difference).
  */
 export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalProps) {
-  const { rows, loadingBooks, checking, checkedCount, noFolderCount, error, jobIds, runScan, enqueue } = useSyncScan(account);
+  const { rows, loadingBooks, checking, checkedCount, noFolderCount, error, jobIds, serverJobs, runScan, enqueue } = useSyncScan(account);
   const { jobs } = useUploadQueueContext();
   /** Explicit picks of the user; rows without one follow the default (only new chapters). */
   const [picked, setPicked] = useState<Record<number, boolean>>({});
@@ -59,7 +74,8 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
     if (followActive && activeId !== undefined) activeRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [activeId, followActive]);
 
-  const jobOf = (row: SyncRow) => {
+  const jobOf = (row: SyncRow): Pick<UploadJob, 'status' | 'error'> | undefined => {
+    if (isServerRow(row.state)) return serverJobs[row.book.id] as ServerJob | undefined;
     const id = jobIds[row.book.id];
     return id ? jobs.find(j => j.id === id) : undefined;
   };
@@ -68,7 +84,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
     const job = jobOf(row);
     return hasUpload(row) && (!job || job.status === 'error');
   };
-  const isSelected = (row: SyncRow) => selectable(row) && (picked[row.book.id] ?? row.state.kind === 'new');
+  const isSelected = (row: SyncRow) => selectable(row) && (picked[row.book.id] ?? preselected(row));
 
   // The tabs only change what is shown: picks made in another tab stay and are uploaded too.
   const visibleRows = rows.filter(r => inFilter(r, filter));
@@ -122,7 +138,8 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
           <p>
             So sánh folder trong máy của từng truyện với danh sách chương trên TTC. Truyện chỉ có chương mới được chọn sẵn và
             upload nối tiếp. Truyện có chương cũ khác với TTC không được chọn sẵn: nếu chọn, các chương từ chỗ khác đầu tiên đến
-            hết folder sẽ được <strong className="text-text-primary">ghi đè</strong>.
+            hết folder sẽ được <strong className="text-text-primary">ghi đè</strong>. Truyện nổi bảng qua server thì chương được đẩy
+            lên server, không đăng thẳng lên TTC.
           </p>
           {rows.length > 0 && (
             <div role="group" aria-label="Lọc kết quả quét" className="flex flex-wrap gap-1.5">
@@ -258,6 +275,31 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                         {state.to !== state.from && `–${state.to}`}
                       </p>
                     )}
+                    {state.kind === 'server-new' && (
+                      <p className="text-xs text-gold font-semibold mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
+                        Đẩy lên server: {state.newCount} chương TTC chưa có
+                      </p>
+                    )}
+                    {state.kind === 'server-changed' && (
+                      <div className="mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
+                        <p className="text-xs text-crimson/90 font-semibold">
+                          Đẩy lên server:{' '}
+                          {[
+                            state.overwrite &&
+                              `ghi đè chương ${state.overwrite.from}${state.overwrite.to !== state.overwrite.from ? `–${state.overwrite.to}` : ''} trên TTC`,
+                            state.shrink &&
+                              `server mất ${state.shrink.from - state.shrink.to} chương (folder ${state.shrink.to}, server ${state.shrink.from})`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                        {state.overwrite && (
+                          <p className="text-xs text-text-dim break-words">
+                            Folder: “{state.overwrite.local}” · TTC: “{state.overwrite.remote}”
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {state.kind === 'changed' && (
                       <div className="mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
                         <p className="text-xs text-crimson/90 font-semibold">
@@ -274,7 +316,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                   <div className="flex items-center gap-2 flex-shrink-0">
                     {job && (
                       <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${JOB_BADGE[job.status].className}`}>
-                        {JOB_BADGE[job.status].label}
+                        {isServerRow(state) ? SERVER_JOB_LABEL[job.status] : JOB_BADGE[job.status].label}
                       </span>
                     )}
                     <button

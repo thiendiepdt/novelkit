@@ -30,7 +30,7 @@ import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
 import { useBoard } from './board';
 import { useDrip } from './drip';
-import { BoardBookControls, DripBookControls, DripModal } from './components';
+import { BoardAlerts, BoardBookControls, DripBookControls, DripModal } from './components';
 import { FolderSyncNote } from './components/FolderSyncNote';
 import type { UploadMode } from './components/UploadToolbar';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -97,7 +97,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const [selectedBook, setSelectedBook] = useState<TtcStory | null>(null);
   const chapters = useTtcChapters(selectedBook, account.username);
   const drip = useDrip();
-  const { engine: boardEngine } = useBoard();
+  const { engine: boardEngine, snapshot: boardSnapshot } = useBoard();
   const uploadQueue = useUploadQueueContext();
   /** Mode picked for the open story; one that the server or a drip plan publishes is always in that mode. */
   const [modeChoice, setModeChoice] = useState<UploadMode>('now');
@@ -128,6 +128,13 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
     // Put on the server, changed or removed there since the last look (another machine, the web)?
     void boardEngine?.refresh();
   }, [chapters, boardEngine]);
+
+  /** Open the story of an alert of the server: it may be on another page of the list, or under a search. */
+  const openBoardBook = (bookId: number) => {
+    const book = books.allBooks.find((b) => b.id === bookId);
+    if (book) handleSelectBook(book);
+    else books.handleSearchChange(boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? '');
+  };
 
   const handleBackToList = useCallback(() => {
     setSelectedBook(null);
@@ -354,6 +361,8 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
         </div>
       )}
 
+      <BoardAlerts onRelogin={auth.addAccount} onOpenBook={openBoardBook} />
+
       {auth.error && (
         <div className="bg-crimson/10 border border-crimson/30 rounded-lg p-3 mb-3 text-sm text-crimson flex items-center justify-between gap-3">
           <span>{auth.error}</span>
@@ -432,6 +441,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
                   onResync={handleSelectBook}
                   onDelete={setDeletingBook}
                   dripStatus={drip.snapshot?.plans.find((p) => p.bookId === book.id)?.status}
+                  boardStory={boardSnapshot?.stories.find((s) => s.ttcBookId === book.id)}
                   note={tabs.tab === 'unsynced' ? <FolderSyncNote status={tabs.folderSync.statusOf(book.id)} /> : undefined}
                   onMeoTruyen={setMeoBook}
                   meoLink={meo.links[book.id]}

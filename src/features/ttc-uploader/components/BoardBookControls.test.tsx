@@ -201,7 +201,7 @@ const tooltip = async (name: string) => {
 
 /** Why a button cannot be pressed, as a screen reader finds it. */
 const reason = (name: string) => document.getElementById(button(name).getAttribute('aria-describedby') ?? '')?.textContent?.trim();
-const status = () => screen.queryByRole('status')?.textContent ?? null;
+const status = () => screen.queryByRole('status')?.textContent || null;
 const alerts = () => screen.queryAllByRole('alert').map((a) => a.textContent);
 
 const QUEUED = 'Thao tác trước đó đang đợi tới lượt';
@@ -510,6 +510,28 @@ describe('BoardBookControls: a story on the server', () => {
     expect(alerts()).toEqual(['Truyện không còn trên server nên chưa đẩy gì. Muốn đăng tiếp thì đưa truyện lên server lại.']);
   });
 
+  it('says the story is gone before it asks about the risks of a push', async () => {
+    const world = open({ story: story() });
+    world.check.mockImplementationOnce(async () => {
+      world.emit({ stories: [] });
+      return ready({ overwrite: OVERWRITE, shrink: { from: 10, to: 6 } });
+    });
+    await press('Đẩy chương mới');
+    expect(alerts()).toEqual(['Truyện không còn trên server nên chưa đẩy gì. Muốn đăng tiếp thì đưa truyện lên server lại.']);
+    expect(screen.queryByRole('button', { name: 'Vẫn tiếp tục' })).toBeNull();
+    expect(world.called()).toEqual(['check']);
+  });
+
+  it('keeps the element that announces results in the page before any result comes', async () => {
+    const world = open({ story: story() });
+    const announcer = screen.getByRole('status');
+    expect(announcer.textContent).toBe('');
+    world.check.mockResolvedValueOnce({ kind: 'same', originals: 6 });
+    await press('Đẩy chương mới');
+    expect(screen.getByRole('status')).toBe(announcer);
+    expect(announcer.textContent).toBe('Folder không có gì mới so với lần đẩy trước');
+  });
+
   it('goes on with a push when the user leaves: nothing else can post this story', async () => {
     const world = open({ story: story() });
     const checking = deferred<FolderCheck>();
@@ -591,8 +613,8 @@ describe('BoardBookControls: settings that are not saved', () => {
     const world = open({ story: story() });
     edit({}, { chapterPrice: 90 });
     expect(button('Đẩy chương mới').disabled).toBe(true);
-    expect(await tooltip('Đẩy chương mới')).toBe('Lưu hoặc hoàn tác cài đặt trước');
-    expect(reason('Đẩy chương mới')).toBe('Lưu hoặc hoàn tác cài đặt trước');
+    expect(await tooltip('Đẩy chương mới')).toBe('Lưu hoặc hoàn tác cài đặt trước rồi mới đẩy chương mới được');
+    expect(reason('Đẩy chương mới')).toBe('Lưu hoặc hoàn tác cài đặt trước rồi mới đẩy chương mới được');
     expect(world.called()).toEqual([]);
   });
 
@@ -602,7 +624,7 @@ describe('BoardBookControls: settings that are not saved', () => {
     await press('Đẩy chương mới');
     edit({ maxWords: 1500 });
     expect(button('Vẫn tiếp tục').disabled).toBe(true);
-    expect(reason('Vẫn tiếp tục')).toBe('Lưu hoặc hoàn tác cài đặt trước');
+    expect(reason('Vẫn tiếp tục')).toBe('Lưu hoặc hoàn tác cài đặt trước rồi mới đẩy chương mới được');
   });
 
   it('saves a price at once, with the pace', async () => {

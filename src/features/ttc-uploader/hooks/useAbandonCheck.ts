@@ -9,6 +9,10 @@ import { parseOptionsFromSettings, applyChapterPrices } from '../utils/localChap
 import { createChapterParser, type ChapterParser } from '../utils/chapterParser';
 import { daysSinceUpdate, sameChapterTitle } from '../utils/abandon';
 import { fetchAllBooks } from '../utils/ttcLists';
+import { useBoard } from '../board';
+
+/** Said of a story that the server publishes: re-uploading its chapter 1 would fight the server. */
+const SERVER_RUNNING = 'Đang nổi bảng qua server: server tự đăng chương mới';
 
 export type AbandonRowState =
   | { kind: 'waiting' }
@@ -42,6 +46,7 @@ function errorMessage(e: unknown): string {
 export function useAbandonCheck(account?: string | null) {
   const { getSettingsForBook, bookSettings } = useSettingsContext();
   const { addJob } = useUploadQueueContext();
+  const { engine } = useBoard();
 
   const [rows, setRows] = useState<AbandonRow[]>([]);
   const [loadingBooks, setLoadingBooks] = useState(false);
@@ -66,6 +71,8 @@ export function useAbandonCheck(account?: string | null) {
   }, [getSettingsForBook, bookSettings]);
 
   const checkBook = useCallback(async (book: TtcStory): Promise<AbandonRowState> => {
+    // One that is paused, caught up or failed on the server is not posting: it is checked as usual.
+    if (engine?.storyOf(book.id)?.status === 'running') return { kind: 'invalid', reason: SERVER_RUNNING };
     if (isPendingApproval(book)) return { kind: 'invalid', reason: 'Truyện đang chờ duyệt' };
     if (book.total_chapters <= 0) return { kind: 'invalid', reason: 'Chưa có chương nào trên TTC' };
 
@@ -121,7 +128,7 @@ export function useAbandonCheck(account?: string | null) {
     }
 
     return { kind: 'ready', options, chapter: priced, warning };
-  }, []);
+  }, [engine]);
 
   const runCheck = useCallback(async () => {
     const runId = ++runIdRef.current;
@@ -166,13 +173,22 @@ export function useAbandonCheck(account?: string | null) {
   /** Queue a chapter 1 re-upload for each selected story that passed the check. */
   const enqueueReup = useCallback((bookIds: number[]) => {
     const queued: Record<number, string> = {};
+    const running = new Set<number>();
     for (const row of rows) {
       if (!bookIds.includes(row.book.id) || row.state.kind !== 'ready') continue;
+      // Looked at again: the server may have started on the story since the check.
+      if (engine?.storyOf(row.book.id)?.status === 'running') {
+        running.add(row.book.id);
+        continue;
+      }
       queued[row.book.id] = addJob({ ...row.state.options, account: account || undefined }, `${row.book.title} · reup chương 1`);
+    }
+    if (running.size > 0) {
+      setRows(prev => prev.map(r => (running.has(r.book.id) ? { ...r, state: { kind: 'invalid', reason: SERVER_RUNNING } } : r)));
     }
     setJobIds(prev => ({ ...prev, ...queued }));
     return Object.keys(queued).length;
-  }, [rows, addJob, account]);
+  }, [rows, addJob, account, engine]);
 
   const checking = loadingBooks || (rows.length > 0 && checkedCount < rows.length);
 

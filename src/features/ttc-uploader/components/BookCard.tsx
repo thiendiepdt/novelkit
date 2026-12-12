@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
-import { Cat, Check, Clock, ListOrdered, Pencil, Trash2, TrendingUp } from 'lucide-react';
+import { Cat, Check, Clock, CloudUpload, ListOrdered, Pencil, Trash2, TrendingUp } from 'lucide-react';
+import { boardStatus } from '../board/format';
+import type { StoryView } from '../board/types';
 import { isPendingApproval } from '../types';
 import type { TtcStory } from '../types';
 import type { DripStatus } from '../drip/dripEngine';
@@ -17,6 +19,8 @@ interface BookCardProps {
   onDelete: (book: TtcStory) => void;
   /** Status of the story's "Nổi bảng" plan, if it has one. */
   dripStatus?: DripStatus;
+  /** The story as the update-board server has it, if it publishes it. */
+  boardStory?: StoryView;
   /** A line under the details, e.g. how the folder differs from TTC. */
   note?: ReactNode;
   /** "Mèo Truyện": offered for female stories only. */
@@ -32,8 +36,9 @@ const ACTION_CLASS =
 /**
  * Compact book card showing poster, metadata, and action buttons.
  */
-export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, note, onMeoTruyen, meoLink }: BookCardProps) {
+export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, boardStory, note, onMeoTruyen, meoLink }: BookCardProps) {
   const pending = isPendingApproval(book);
+  const board = boardStory && boardStatus(boardStory);
 
   return (
     <div className="bg-bg-card border border-border-main rounded-xl px-3 py-2.5 short:py-2 transition-all duration-200 hover:border-border-hover">
@@ -55,7 +60,24 @@ export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, note, o
                 <Clock size={11} /> Chờ duyệt
               </span>
             )}
-            {dripStatus && (
+            {board && (
+              <>
+                <span
+                  title="Server nổi bảng đăng truyện này lên TTC, không đăng thẳng từ máy này"
+                  className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-gold/40 bg-gold/10 text-gold text-[11px] font-semibold whitespace-nowrap"
+                >
+                  <CloudUpload size={11} /> Qua server
+                </span>
+                {board.text !== 'Đang chạy' && (
+                  <span
+                    className={`flex-shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${board.className}`}
+                  >
+                    {board.text}
+                  </span>
+                )}
+              </>
+            )}
+            {dripStatus && !board && (
               <span
                 title={dripStatus === 'running' ? 'Đang đăng nhỏ giọt để nổi trên bảng cập nhật' : 'Chế độ nổi bảng đang dừng'}
                 className={`flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${
