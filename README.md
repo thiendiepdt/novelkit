@@ -73,7 +73,7 @@
 - Khả năng hủy tải (cancel) an toàn giữa chừng không để lại tiến trình thừa.
 
 ### ❓ Hướng dẫn trong app
-- Biểu tượng dấu hỏi ở thanh bên trái (hoặc thẻ "Hướng dẫn" ở trang chủ) mở 10 bài ngắn có sơ đồ và ví dụ, viết cho người không rành kỹ thuật.
+- Nút "Hướng dẫn" ở góc trên (hoặc biểu tượng dấu hỏi ở thanh bên trái, thẻ ở trang chủ) mở 10 bài ngắn có sơ đồ và ví dụ, viết cho người không rành kỹ thuật.
 
 ### 🖥️ Ứng dụng Desktop (Tauri)
 - Đóng gói thành ứng dụng Windows native qua [Tauri v2](https://v2.tauri.app/)

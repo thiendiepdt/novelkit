@@ -26,4 +26,16 @@ describe('Header', () => {
       view.unmount();
     }
   });
+
+  it('leads to the guide from every page, and says when it is open', () => {
+    for (const path of ['/', '/ttc-uploader', '/downloads']) {
+      const view = renderAt(path);
+      const link = screen.getByRole('link', { name: 'Hướng dẫn sử dụng' });
+      expect(link.getAttribute('href')).toBe('/huong-dan');
+      expect(link.getAttribute('aria-current')).toBeNull();
+      view.unmount();
+    }
+    renderAt('/huong-dan/noi-bang');
+    expect(screen.getByRole('link', { name: 'Hướng dẫn sử dụng' }).getAttribute('aria-current')).toBe('page');
+  });
 });
