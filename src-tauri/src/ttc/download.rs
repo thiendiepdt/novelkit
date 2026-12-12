@@ -1,8 +1,9 @@
 //! "Tải toàn bộ chương": every chapter of a story, saved as .txt.
 //!
-//! Any of hundreds of requests may fail for a moment (a dropped connection, 5xx, HTTP 429, "chờ
-//! Ns"), so a chapter that fails is tried again, slower, and once more at the end. What is still
-//! missing then is named with its reason: a download never passes for complete when it is not.
+//! TTC serves about 120 chapter pages a minute to a reader, then refuses every one for the rest of
+//! that minute (HTTP 429, "Bạn đang đọc quá nhanh"). The download stays below that, and any chapter
+//! that fails all the same is tried again, slower, and once more at the end. What is still missing
+//! then is named with its reason: a download never passes for complete when it is not.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -20,6 +21,11 @@ use super::chapters::{fetch_chapter, parse_wait_seconds, ttc_fetch_chapters};
 use super::types::*;
 use super::utils::sanitize_filename;
 
+/// Chapters asked for at the same time: helps when TTC answers slowly, never against its limit.
+const TOGETHER: usize = 3;
+/// One chapter in this time, on average: 100 a minute. Measured: refused after 120 within a minute
+/// (2026-12-12). The rest is left to what else runs on the account, in the app and in a browser.
+const CHAPTER_EVERY: Duration = Duration::from_millis(600);
 /// Waits between the tries of one chapter. TTC's own "chờ Ns" goes before them.
 const BACKOFF: [Duration; 5] = [
     Duration::from_secs(2),
@@ -32,7 +38,7 @@ const BACKOFF: [Duration; 5] = [
 const THROTTLED_WAIT: Duration = Duration::from_secs(15);
 /// Longest wait taken from TTC's text.
 const MAX_WAIT: Duration = Duration::from_secs(300);
-/// Pause between chapters once TTC has pushed back: doubled each time, within these.
+/// Time for one chapter once TTC has pushed back: doubled each time, within these.
 const SLOW_MIN: Duration = Duration::from_millis(1000);
 const SLOW_MAX: Duration = Duration::from_millis(5000);
 /// Rest before the chapters that failed are tried a last time.
@@ -68,10 +74,14 @@ impl ChapterError {
     }
 }
 
-/// What the reply for the edit page of a chapter means. `path` is where the request ended up.
+/// What the reply for the edit page of a chapter means.
+///
+/// @param path - where the request ended up
+/// @param retry_after - the header of that name
 pub fn read_chapter_reply(
     status: reqwest::StatusCode,
     path: &str,
+    retry_after: Option<&str>,
     body: &str,
 ) -> Result<DownloadedChapter, ChapterError> {
     if path.starts_with("/login") || status == reqwest::StatusCode::UNAUTHORIZED {
@@ -82,7 +92,7 @@ pub fn read_chapter_reply(
             return Ok(chapter);
         }
         // Not the edit page. Its text is only looked at now: a chapter may well say "chờ 5s".
-        return Err(match parse_wait_seconds(body) {
+        return Err(match wait_asked_for(retry_after, body) {
             Some(secs) => ChapterError::Throttled(Some(secs), "TTC bắt chờ".to_string()),
             None if body.contains("quá nhanh") => {
                 ChapterError::Throttled(None, "TTC bắt chờ".to_string())
@@ -92,11 +102,21 @@ pub fn read_chapter_reply(
     }
     let reason = format!("HTTP {}", status.as_u16());
     Err(match status.as_u16() {
-        429 => ChapterError::Throttled(parse_wait_seconds(body), reason),
+        429 => ChapterError::Throttled(wait_asked_for(retry_after, body), reason),
         // 403 also comes from the filter in front of TTC, and goes away.
         403 | 408 | 500..=599 => ChapterError::Transient(reason),
         _ => ChapterError::Final(reason),
     })
+}
+
+/// Seconds that TTC asks to wait, from the header or else from the text of its page.
+fn wait_asked_for(retry_after: Option<&str>, body: &str) -> Option<u64> {
+    if let Some(secs) = retry_after.and_then(|value| value.trim().parse().ok()) {
+        return Some(secs);
+    }
+    // The number may stand in a tag of its own.
+    let tags = regex::Regex::new(r"<[^>]*>").unwrap();
+    parse_wait_seconds(&tags.replace_all(body, ""))
 }
 
 /// Title and text of the edit page; None when it is another page.
@@ -151,11 +171,6 @@ pub struct DownloadReport {
     pub absent: Vec<i64>,
 }
 
-pub struct Pace {
-    pub delay: Duration,
-    pub threads: usize,
-}
-
 struct Outcome {
     texts: Vec<Option<DownloadedChapter>>,
     missing: Vec<MissingChapter>,
@@ -187,11 +202,12 @@ enum Step<'a> {
 
 /// Read every chapter, patiently.
 ///
+/// @param now - time since some start
 /// @param pause - waits; resolves to false when the user cancelled meanwhile
 /// @param save - called once for each chapter that was read, not in order; an Err keeps it missing
 async fn download_chapters<F, Fut, P, PFut>(
     chapters: &[TtcChapter],
-    pace: Pace,
+    now: impl Fn() -> Duration,
     fetch: F,
     pause: P,
     tell: impl Fn(Step<'_>),
@@ -257,12 +273,13 @@ where
     let mut texts: Vec<Option<DownloadedChapter>> = vec![None; chapters.len()];
     let mut failures: BTreeMap<usize, Failure> = BTreeMap::new();
     let mut stopped: Option<String> = None;
-    let (mut delay, mut width) = (pace.delay, pace.threads.max(1));
+    let (mut every, mut together) = (CHAPTER_EVERY, TOGETHER);
     let mut given_up_in_a_row = 0;
 
     let mut next = 0;
     'all: while next < chapters.len() {
-        let end = (next + width).min(chapters.len());
+        let end = (next + together).min(chapters.len());
+        let began = now();
         tell(Step::Chapter(next, &chapters[next].title));
         let results = futures::future::join_all((next..end).map(&read)).await;
         for (i, result) in (next..end).zip(results) {
@@ -309,13 +326,17 @@ where
                 }
             }
         }
+        // The requests themselves took a part of the time that these chapters are due.
+        let due = every * (end - next) as u32;
+        let mut rest = due.saturating_sub(now().saturating_sub(began));
         next = end;
         // TTC pushed back: one chapter at a time from now on, and slower.
         if pushed_back.swap(false, Ordering::SeqCst) {
-            width = 1;
-            delay = (delay * 2).clamp(SLOW_MIN, SLOW_MAX);
+            together = 1;
+            every = (every * 2).clamp(SLOW_MIN, SLOW_MAX);
+            rest = every;
         }
-        if next < chapters.len() && !pause(delay).await {
+        if next < chapters.len() && !pause(rest).await {
             return Err(Cancelled);
         }
     }
@@ -358,7 +379,7 @@ where
                     failures.insert(i, failure);
                 }
             }
-            if !pause(delay).await {
+            if !pause(every).await {
                 return Err(Cancelled);
             }
         }
@@ -560,12 +581,10 @@ async fn download_all(
     }
 
     let done = Mutex::new((0usize, String::new()));
+    let began = tokio::time::Instant::now();
     let outcome = download_chapters(
         &chapters,
-        Pace {
-            delay: Duration::from_millis(options.delay_ms.unwrap_or(100)),
-            threads: options.threads.unwrap_or(1).clamp(1, 5) as usize,
-        },
+        || began.elapsed(),
         |number| fetch_chapter(app, options.book_id, number, options.account.as_deref()),
         |time| async move {
             // In short sleeps, so that a cancel is not kept waiting.
@@ -669,6 +688,14 @@ mod tests {
         broken: HashMap<i64, ChapterError>,
         calls: Mutex<Vec<i64>>,
         waits: Mutex<Vec<u64>>,
+        /// What time it is; a pause and every call move it on.
+        clock: Mutex<Duration>,
+        /// How long TTC takes for a page, ms.
+        latency: u64,
+        /// TTC's limit: this many pages in each minute that starts with the first one.
+        per_minute: Option<usize>,
+        window: Mutex<(Duration, usize)>,
+        refused: Mutex<usize>,
         unsaved: Vec<usize>,
         cancel_after_waits: Option<usize>,
     }
@@ -681,16 +708,30 @@ mod tests {
             }
         }
 
-        fn run(&self, count: i64, threads: usize) -> Result<Outcome, Cancelled> {
+        fn run(&self, count: i64) -> Result<Outcome, Cancelled> {
             let chapters: Vec<TtcChapter> = (1..=count).map(chapter).collect();
             tauri::async_runtime::block_on(download_chapters(
                 &chapters,
-                Pace {
-                    delay: Duration::from_millis(100),
-                    threads,
-                },
+                || *self.clock.lock().unwrap(),
                 |number| async move {
                     self.calls.lock().unwrap().push(number);
+                    let now = {
+                        let mut clock = self.clock.lock().unwrap();
+                        *clock += Duration::from_millis(self.latency);
+                        *clock
+                    };
+                    if let Some(limit) = self.per_minute {
+                        let mut window = self.window.lock().unwrap();
+                        if window.1 == 0 || now - window.0 >= Duration::from_secs(60) {
+                            *window = (now, 0);
+                        }
+                        window.1 += 1;
+                        if window.1 > limit {
+                            *self.refused.lock().unwrap() += 1;
+                            let left = (Duration::from_secs(60) - (now - window.0)).as_secs();
+                            return Err(throttled(Some(left)));
+                        }
+                    }
                     if let Some(e) = self.broken.get(&number) {
                         return Err(e.clone());
                     }
@@ -703,6 +744,7 @@ mod tests {
                 |time| async move {
                     let mut waits = self.waits.lock().unwrap();
                     waits.push(time.as_millis() as u64);
+                    *self.clock.lock().unwrap() += time;
                     self.cancel_after_waits
                         .map_or(true, |max| waits.len() < max)
                 },
@@ -739,7 +781,7 @@ mod tests {
     #[test]
     fn a_chapter_ttc_refuses_for_a_moment_is_not_lost() {
         let world = World::with(&[(3, &[busy(), busy()]), (5, &[throttled(Some(30))])]);
-        let outcome = world.run(6, 1).unwrap();
+        let outcome = world.run(6).unwrap();
         assert_eq!(numbers(&outcome), titles(1..=6));
         assert!(outcome.missing.is_empty());
         assert_eq!(
@@ -751,27 +793,65 @@ mod tests {
     }
 
     #[test]
+    fn it_never_meets_the_limit_of_ttc() {
+        // As measured: 120 pages a minute, about 0.4 s for each.
+        for latency in [0, 50, 400, 2000] {
+            let world = World {
+                latency,
+                per_minute: Some(120),
+                ..World::default()
+            };
+            let outcome = world.run(400).unwrap();
+            assert_eq!(numbers(&outcome), titles(1..=400));
+            assert_eq!(*world.refused.lock().unwrap(), 0, "latency {}", latency);
+        }
+    }
+
+    #[test]
+    fn it_gets_every_chapter_even_under_half_that_limit() {
+        // Someone else reads on the same account, or TTC has become stricter.
+        let world = World {
+            latency: 100,
+            per_minute: Some(50),
+            ..World::default()
+        };
+        let outcome = world.run(300).unwrap();
+        assert_eq!(numbers(&outcome), titles(1..=300));
+        assert!(*world.refused.lock().unwrap() > 0);
+    }
+
+    #[test]
     fn it_slows_down_to_one_chapter_at_a_time_once_ttc_pushes_back() {
         let world = World::with(&[(2, &[throttled(None)])]);
-        assert_eq!(numbers(&world.run(8, 4).unwrap()), titles(1..=8));
-        // Four at once, the wait, then one by one a second apart instead of 100 ms.
+        assert_eq!(numbers(&world.run(7).unwrap()), titles(1..=7));
+        // Three at once, the wait, then one by one at twice the time.
         assert_eq!(
             *world.waits.lock().unwrap(),
-            [15_000, 1000, 1000, 1000, 1000]
+            [15_000, 1200, 1200, 1200, 1200]
         );
     }
 
     #[test]
-    fn it_keeps_its_pace_while_ttc_is_fine() {
-        let world = World::default();
-        assert_eq!(numbers(&world.run(5, 2).unwrap()), titles(1..=5));
-        assert_eq!(*world.waits.lock().unwrap(), [100, 100]);
+    fn the_time_of_the_requests_counts() {
+        let world = World {
+            latency: 200,
+            ..World::default()
+        };
+        world.run(7).unwrap();
+        // 3 × 600 ms due, 3 × 200 ms spent.
+        assert_eq!(*world.waits.lock().unwrap(), [1200, 1200]);
+        let slow = World {
+            latency: 5000,
+            ..World::default()
+        };
+        slow.run(7).unwrap();
+        assert_eq!(*slow.waits.lock().unwrap(), [0, 0]);
     }
 
     #[test]
     fn a_chapter_that_used_up_its_tries_gets_a_last_round_and_its_place() {
         let world = World::with(&[(2, &[busy(), busy(), busy(), busy(), busy(), busy()])]);
-        let outcome = world.run(4, 1).unwrap();
+        let outcome = world.run(4).unwrap();
         assert_eq!(numbers(&outcome), titles(1..=4));
         assert!(outcome.missing.is_empty());
         assert_eq!(world.calls.lock().unwrap().last(), Some(&2));
@@ -784,7 +864,7 @@ mod tests {
             .broken
             .insert(2, ChapterError::Final("HTTP 404".into()));
         world.broken.insert(4, busy());
-        let outcome = world.run(5, 1).unwrap();
+        let outcome = world.run(5).unwrap();
         assert_eq!(numbers(&outcome), ["Chương 1", "Chương 3", "Chương 5"]);
         let missing: Vec<_> = outcome
             .missing
@@ -803,7 +883,7 @@ mod tests {
                 .broken
                 .insert(n, ChapterError::Final("HTTP 404".into()));
         }
-        let outcome = world.run(8, 1).unwrap();
+        let outcome = world.run(8).unwrap();
         assert_eq!(outcome.stopped, None);
         assert_eq!(numbers(&outcome), ["Chương 1", "Chương 7", "Chương 8"]);
         // Each asked for once: it will not change.
@@ -816,10 +896,11 @@ mod tests {
         for n in 3..=500 {
             world.broken.insert(n, busy());
         }
-        let outcome = world.run(500, 1).unwrap();
+        let outcome = world.run(500).unwrap();
         assert!(outcome.stopped.unwrap().contains("HTTP 500"));
         assert_eq!(outcome.missing.len(), 498);
         assert_eq!(outcome.missing[497].reason, "chưa tải tới");
+        // The first three together, then one by one.
         assert_eq!(world.calls.lock().unwrap().len(), 2 + 3 * 6);
     }
 
@@ -827,7 +908,7 @@ mod tests {
     fn it_stops_at_once_when_the_session_is_over() {
         let mut world = World::default();
         world.broken.insert(3, ChapterError::LoggedOut);
-        let outcome = world.run(50, 1).unwrap();
+        let outcome = world.run(50).unwrap();
         assert!(outcome.stopped.unwrap().contains("hết hạn"));
         assert_eq!(numbers_of(&outcome.texts), 2);
         assert_eq!(*world.calls.lock().unwrap(), [1, 2, 3]);
@@ -843,7 +924,7 @@ mod tests {
             unsaved: vec![1],
             ..World::default()
         };
-        let outcome = world.run(3, 1).unwrap();
+        let outcome = world.run(3).unwrap();
         assert_eq!(outcome.missing.len(), 1);
         assert_eq!(outcome.missing[0].reason, "đĩa đầy");
     }
@@ -854,8 +935,9 @@ mod tests {
             cancel_after_waits: Some(1),
             ..World::with(&[(1, &[throttled(Some(120))])])
         };
-        assert!(world.run(3, 1).is_err());
-        assert_eq!(*world.calls.lock().unwrap(), [1]);
+        assert!(world.run(9).is_err());
+        // Those that were asked for together, and none after.
+        assert_eq!(*world.calls.lock().unwrap(), [1, 2, 3]);
     }
 
     #[test]
@@ -864,10 +946,7 @@ mod tests {
         let tries = Mutex::new(0);
         let outcome = tauri::async_runtime::block_on(download_chapters(
             &chapters,
-            Pace {
-                delay: Duration::ZERO,
-                threads: 1,
-            },
+            || Duration::ZERO,
             |n| {
                 let mut tries = tries.lock().unwrap();
                 *tries += 1;
@@ -897,7 +976,7 @@ mod tests {
 
     #[test]
     fn reads_the_edit_page_whatever_the_chapter_says() {
-        let chapter = read_chapter_reply(StatusCode::OK, "/sua-chuong/7/1", PAGE).unwrap();
+        let chapter = read_chapter_reply(StatusCode::OK, "/sua-chuong/7/1", None, PAGE).unwrap();
         assert_eq!(chapter.title, "Chương 1: A & B");
         assert_eq!(chapter.content, "Xin chờ 5s, đi quá nhanh.\n\nHai\n");
     }
@@ -905,7 +984,7 @@ mod tests {
     #[test]
     fn tells_what_another_reply_means() {
         let read = |code: u16, path: &str, body: &str| {
-            read_chapter_reply(StatusCode::from_u16(code).unwrap(), path, body).unwrap_err()
+            read_chapter_reply(StatusCode::from_u16(code).unwrap(), path, None, body).unwrap_err()
         };
         let at = "/sua-chuong/7/1";
         assert_eq!(
@@ -934,6 +1013,23 @@ mod tests {
         assert_eq!(read(404, at, ""), ChapterError::Final("HTTP 404".into()));
         assert_eq!(read(200, "/login", "<form>"), ChapterError::LoggedOut);
         assert_eq!(read(401, at, ""), ChapterError::LoggedOut);
+    }
+
+    #[test]
+    fn waits_as_long_as_ttc_says() {
+        let at = "/sua-chuong/7/1";
+        let read = |retry_after: Option<&str>, body: &str| {
+            read_chapter_reply(StatusCode::TOO_MANY_REQUESTS, at, retry_after, body).unwrap_err()
+        };
+        // Its page of 2026-12-12, with the header and without.
+        let page = "<h1>Tạm dừng đọc truyện</h1><p>Bạn đang đọc quá nhanh</p><p>Vui lòng chờ: <b>39s</b></p>";
+        assert_eq!(read(Some("39"), page), throttled(Some(39)));
+        assert_eq!(read(None, page), throttled(Some(39)));
+        // A date is the other form of the header: the text decides.
+        assert_eq!(
+            read(Some("Sat, 12 Dec 2026 11:00:00 GMT"), "chờ 7s"),
+            throttled(Some(7))
+        );
     }
 
     fn options(mode: &str, save_dir: &str) -> DownloadAllOptions {

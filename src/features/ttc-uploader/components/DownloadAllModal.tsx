@@ -4,6 +4,9 @@ import { Select, Tooltip } from '@/shared/components';
 import type { TtcStory } from '../types';
 import type { DownloadAllOptions } from '@/shared/types/download';
 
+/** What the app downloads in a minute: TTC refuses a reader after about 120 (see `download.rs`). */
+const CHAPTERS_PER_MINUTE = 100;
+
 interface DownloadAllModalProps {
   book: TtcStory;
   /** Username of the active TTC account: the download runs on it even after a switch. */
@@ -19,9 +22,8 @@ export function DownloadAllModal({ book, account, onClose }: DownloadAllModalPro
   const [dlOptions, setDlOptions] = useState<Omit<DownloadAllOptions, 'book_id' | 'book_title' | 'save_dir'>>({
     mode: 'single',
     chunk_size: 100,
-    delay_ms: 100,
-    threads: 1,
   });
+  const minutes = Math.max(1, Math.round(book.total_chapters / CHAPTERS_PER_MINUTE));
 
   const handleStart = useCallback(async () => {
     try {
@@ -53,8 +55,6 @@ export function DownloadAllModal({ book, account, onClose }: DownloadAllModalPro
         save_dir,
         mode: dlOptions.mode,
         chunk_size: dlOptions.chunk_size,
-        delay_ms: dlOptions.delay_ms,
-        threads: dlOptions.threads,
       };
 
       addJob(options);
@@ -119,38 +119,10 @@ export function DownloadAllModal({ book, account, onClose }: DownloadAllModalPro
             </div>
           )}
 
-          <div className="flex gap-4">
-            <div className="space-y-2 flex-1">
-              <label className="text-xs text-text-dim font-medium uppercase tracking-wider block">Delay chống ban IP (ms):</label>
-              <Tooltip content="Thời gian chờ giữa mỗi lần tải (ms) để tránh bị server chặn" side="top" className="w-full">
-                <input
-                  type="number"
-                  value={dlOptions.delay_ms}
-                  onChange={(e) => setDlOptions(prev => ({ ...prev, delay_ms: Number(e.target.value) }))}
-                  min={0}
-                  step={50}
-                  className="w-full px-3 py-2 bg-bg-hover border border-border-main rounded-lg text-sm text-text-primary focus:outline-none focus:border-gold/50"
-                />
-              </Tooltip>
-            </div>
-
-            <div className="space-y-2 flex-1">
-              <label className="text-xs text-text-dim font-medium uppercase tracking-wider block">Số luồng tải:</label>
-              <Tooltip content="Số chương tải đồng thời; càng cao càng nhanh nhưng dễ bị chặn" side="top" className="w-full">
-              <Select
-                fullWidth
-                value={dlOptions.threads}
-                onChange={(e) => setDlOptions(prev => ({ ...prev, threads: Number(e.target.value) }))}
-                className="bg-bg-hover text-sm"
-              >
-                {[1, 2, 3, 4, 5].map(t => (
-                  <option key={t} value={t}>{t} luồng</option>
-                ))}
-              </Select>
-              </Tooltip>
-            </div>
-          </div>
-          <p className="text-[10px] text-text-dim">Mặc định delay 100ms. Hạ xuống 0 sẽ tải nhanh hơn nhưng dễ bị server chặn kết nối. Tăng số luồng tải sẽ chia nhỏ các chương để tải đồng thời.</p>
+          <p className="text-sm text-text-secondary">
+            Tải hết mất khoảng <strong className="text-text-primary">{minutes} phút</strong>. TTC chặn khi mở hơn 120 chương mỗi phút, nên app tải khoảng{' '}
+            {CHAPTERS_PER_MINUTE} chương mỗi phút. Bạn cứ làm việc khác, chỉ cần để app mở.
+          </p>
         </div>
 
         {/* Footer */}

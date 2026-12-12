@@ -398,11 +398,20 @@ SyncScanModal → useSyncScan
 
 ## Download ("Tải toàn bộ chương")
 
-`src-tauri/src/ttc/download.rs`. One request per chapter is not enough: any of hundreds may fail for a moment, and up to 1.8 such a chapter was skipped while the download said "Thành công".
+`src-tauri/src/ttc/download.rs`. TTC refuses a reader who opens chapter pages too fast, and up to 1.8 every chapter refused was skipped while the download said "Thành công": one lock cost dozens to hundreds of chapters in a row.
 
-Measured on 2026-12-12 with one account (reads only): 240 edit pages (`/sua-chuong`) one at a time, with pauses of 1000, 500, 250 and 100 ms (41 to 111 pages a minute, replies in about 0.4 s), were never refused. So the default pace is fine; several threads were not measured, and no limit is known. The chapter list (1854 chapters) came out the same in pages of 100 and of 1000, none lost or doubled. The longest title had 120 characters.
+**The limit, measured on 2026-12-12** with one account (reads only, `/sua-chuong`):
 
-- **Tries.** 429 and "chờ Ns" wait as long as TTC says (at least 15 s), network errors, 5xx, 403, an empty chapter and a page that is not the chapter wait 2, 5, 10, 20, 30 s; 404 and the like are final. After the first setback the download goes on one chapter at a time, 1 to 5 s apart, whatever the options say.
+| Pages | Pace | Outcome |
+|-------|------|---------|
+| 240, one at a time | pauses of 1000, 500, 250, 100 ms: 41 to 111 a minute (replies in about 0.4 s) | never refused |
+| 5 at once, pause 100 ms | 354 a minute | refused after 120 pages, 21 s in: HTTP 429, `Retry-After: 39`, "Bạn đang đọc quá nhanh … Vui lòng chờ: 39s" |
+
+21 + 39 = 60, so about **120 pages in a minute that starts with the first one**, then nothing until it is over. (Seen once; whether it counts per account or per address is not known.) The chapter list (1854 chapters) came out the same in pages of 100 and of 1000.
+
+- **Pace.** Three chapters at once, 600 ms for each on average (`CHAPTER_EVERY`): 100 a minute, whatever the latency. The options for threads and delay are gone: the faster ones only led into the lock.
+
+- **Tries.** 429 waits as long as TTC says (`Retry-After`, else "chờ Ns" in the page, else at least 15 s), network errors, 5xx, 403, an empty chapter and a page that is not the chapter wait 2, 5, 10, 20, 30 s; 404 and the like are final. After the first setback the download goes on one chapter at a time, 1.2 to 5 s for each.
 - **Last round.** Chapters that used up their tries are asked for once more at the end. The merged files are written after that, so a late chapter is in its place (and an existing file is replaced, not appended to).
 - **Giving up.** Three chapters in a row without success stop the download (TTC is down), a login page stops it at once.
 - **Report.** `DownloadReport`: what is missing with its reason, `setbacks` (how often TTC pushed back, by reason), `stopped`, and `absent` (numbers TTC's own list skips). The downloads page shows all of it; "Thành công" means every listed chapter is in the files.

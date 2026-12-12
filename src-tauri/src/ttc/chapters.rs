@@ -616,9 +616,9 @@ fn describe_rejection(status: reqwest::StatusCode, body: &str) -> String {
     }
 }
 
-/// Seconds from "chờ Ns" in TTC's text.
+/// Seconds from "chờ Ns" or "chờ: Ns" in TTC's text.
 pub(super) fn parse_wait_seconds(text: &str) -> Option<u64> {
-    let caps = Regex::new(r"chờ\s+(\d+)s").unwrap().captures(text)?;
+    let caps = Regex::new(r"chờ\s*:?\s*(\d+)\s*s").unwrap().captures(text)?;
     Some(caps[1].parse().unwrap_or(60))
 }
 
@@ -884,8 +884,13 @@ pub(super) async fn fetch_chapter(
         .map_err(network)?;
     let status = resp.status();
     let path = resp.url().path().to_string();
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
     let body = resp.text().await.map_err(network)?;
-    read_chapter_reply(status, &path, &body)
+    read_chapter_reply(status, &path, retry_after.as_deref(), &body)
 }
 
 #[tauri::command]

@@ -186,8 +186,6 @@ pub struct DownloadAllOptions {
     pub save_dir: String,
     pub mode: String, // "single", "chunked", "split"
     pub chunk_size: Option<i32>,
-    pub delay_ms: Option<u64>,
-    pub threads: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Clone)]

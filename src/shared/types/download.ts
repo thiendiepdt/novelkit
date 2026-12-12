@@ -8,8 +8,6 @@ export interface DownloadAllOptions {
   save_dir: string;
   mode: 'single' | 'chunked' | 'split';
   chunk_size?: number;
-  delay_ms?: number;
-  threads?: number;
 }
 
 export interface DownloadAllProgressEvent {
