@@ -13,6 +13,7 @@ import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { SettingsModalProvider } from '@/features/settings/context/SettingsModalContext';
 import { SettingsOverlay } from '@/features/settings/SettingsPage';
 import { RevenueProvider } from '@/features/ttc-uploader/revenue';
+import { BoardProvider } from '@/features/ttc-uploader/board';
 import { DripProvider } from '@/features/ttc-uploader/drip';
 
 function App() {
@@ -61,6 +62,7 @@ function App() {
           <UploadQueueProvider>
             <DownloadQueueProvider>
               <RevenueProvider>
+              <BoardProvider>
               <DripProvider>
               <BrowserRouter>
                 <ScrollToTop />
@@ -77,6 +79,7 @@ function App() {
                 </div>
               </BrowserRouter>
               </DripProvider>
+              </BoardProvider>
               </RevenueProvider>
             </DownloadQueueProvider>
           </UploadQueueProvider>

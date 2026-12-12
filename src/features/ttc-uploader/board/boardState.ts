@@ -1,0 +1,159 @@
+import type { AppSettings, SplitterSettings, TtcUploaderSettings } from '@/features/settings/types';
+import type { AccountView, StorySettings, StoryView } from './types';
+
+/** Settings both the server and this app have. The pace (initialBatch, perTurn) is only the server's. */
+export const SHARED_FIELDS = [
+  'enableSplit',
+  'maxWords',
+  'minWords',
+  'roundUp',
+  'splitFromChapter',
+  'skipChapters',
+  'chapterPrice',
+  'vipFromChapter',
+  'vipMinWords',
+  'unlockTimer',
+] as const;
+
+/** The ones that decide how chapters are cut. */
+export const SPLIT_FIELDS = ['enableSplit', 'maxWords', 'minWords', 'roundUp', 'splitFromChapter', 'skipChapters'] as const;
+
+export type SharedSettings = Pick<StorySettings, (typeof SHARED_FIELDS)[number]>;
+
+export function sharedFromApp(settings: AppSettings): SharedSettings {
+  const { maxWords, minWords, roundUp } = settings.splitter;
+  const { enableSplit, splitFromChapter, skipChapters, chapterPrice, vipFromChapter, vipMinWords, unlockTimer } =
+    settings.ttcUploader;
+  return {
+    enableSplit,
+    maxWords,
+    minWords,
+    roundUp,
+    splitFromChapter,
+    skipChapters,
+    chapterPrice,
+    vipFromChapter,
+    vipMinWords,
+    unlockTimer,
+  };
+}
+
+/** The reverse of `sharedFromApp` for a patch: its fields, by the per-book section that holds them. */
+export function bookSections(patch: Partial<SharedSettings>): {
+  splitter: Partial<SplitterSettings>;
+  ttcUploader: Partial<TtcUploaderSettings>;
+} {
+  const { maxWords, minWords, roundUp, ...ttcUploader } = patch;
+  return {
+    // Only fields that are there: one set to undefined would hide the global setting.
+    splitter: {
+      ...(maxWords !== undefined && { maxWords }),
+      ...(minWords !== undefined && { minWords }),
+      ...(roundUp !== undefined && { roundUp }),
+    },
+    ttcUploader,
+  };
+}
+
+/** Fields of `next` that differ from `base`. */
+export function diffSettings<T extends Partial<StorySettings>>(base: StorySettings, next: T): Partial<T> {
+  const fields = Object.keys(next) as (keyof T & keyof StorySettings)[];
+  return Object.fromEntries(
+    fields.filter((field) => (next[field] as unknown) !== base[field]).map((field) => [field, next[field]]),
+  ) as Partial<T>;
+}
+
+/**
+ * What the local per-book settings must take from the server; fields with an unsaved edit are
+ * left out. A field was edited when it differs from what the server gave last (`previous`).
+ */
+export function mirrorPatch(
+  previous: StoryView | undefined,
+  next: StoryView,
+  local: SharedSettings,
+): Partial<SharedSettings> {
+  const fields = SHARED_FIELDS.filter(
+    (field) =>
+      local[field] !== next.settings[field] && (!previous || local[field] === previous.settings[field]),
+  );
+  return Object.fromEntries(fields.map((field) => [field, next.settings[field]]));
+}
+
+export interface BoardAlert {
+  key: string;
+  title: string;
+  body: string;
+  bookId?: number;
+  username?: string;
+}
+
+const accountKey = (account: AccountView) => `account:${account.username}`;
+const storyKey = (story: StoryView) => `story:${story.id}`;
+
+const loggedOut = (accounts: AccountView[]) => accounts.filter((a) => a.status === 'needs_login');
+const failed = (stories: StoryView[]) => stories.filter((s) => s.status === 'error');
+
+/** What the user must act on. A story whose account needs a login waits for that: one alert, not two. */
+export function alertsOf(stories: StoryView[], accounts: AccountView[]): BoardAlert[] {
+  const waiting = new Set(loggedOut(accounts).map((a) => a.username));
+  return [
+    ...loggedOut(accounts).map((a) => ({
+      key: accountKey(a),
+      title: 'Cần đăng nhập lại TTC',
+      body: `Server nổi bảng không dùng được tài khoản ${a.displayName || a.username} nữa. Đăng nhập lại TTC trong NovelKit để server đăng tiếp.`,
+      username: a.username,
+    })),
+    ...failed(stories)
+      .filter((s) => !waiting.has(s.account))
+      .map((s) => ({
+        key: storyKey(s),
+        title: 'Nổi bảng qua server đã dừng',
+        body: `“${s.title}”: ${s.lastError ?? 'không rõ lý do'}`,
+        bookId: s.ttcBookId,
+      })),
+  ];
+}
+
+/** Alert keys of everything still wrong, with the stories `alertsOf` leaves out because of their account. */
+export function openIncidents(stories: StoryView[], accounts: AccountView[]): string[] {
+  return [...loggedOut(accounts).map(accountKey), ...failed(stories).map(storyKey)];
+}
+
+/** What is kept between runs of the app. */
+export interface BoardState {
+  /** The last lists the server gave. */
+  stories: StoryView[];
+  accounts: AccountView[];
+  /** Digest of the folder last pushed from this machine, per TTC book id. */
+  pushed: Record<number, string>;
+  /** Keys of the alerts the user was already notified about. */
+  alerted: string[];
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+const isStory = (v: unknown): v is StoryView =>
+  isObject(v) && typeof v.id === 'number' && typeof v.ttcBookId === 'number' && isObject(v.settings);
+const isAccount = (v: unknown): v is AccountView => isObject(v) && typeof v.username === 'string';
+
+/** Unreadable → empty; entries that cannot be used are dropped, the others stay (they lock their story). */
+export function loadBoardState(raw: string | null): BoardState {
+  let value: unknown = null;
+  try {
+    value = JSON.parse(raw ?? 'null');
+  } catch {
+    // Damaged: the next refresh brings the lists back.
+  }
+  const saved = isObject(value) ? value : {};
+  return {
+    stories: listOf(saved.stories).filter(isStory),
+    accounts: listOf(saved.accounts).filter(isAccount),
+    pushed: Object.fromEntries(
+      Object.entries(isObject(saved.pushed) ? saved.pushed : {}).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    ),
+    alerted: listOf(saved.alerted).filter((key): key is string => typeof key === 'string'),
+  };
+}
