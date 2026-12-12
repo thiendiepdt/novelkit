@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/features/settings/types';
 import {
+  SHARED_FIELDS,
   alertsOf,
   bookSections,
   diffSettings,
@@ -111,13 +112,19 @@ describe('diffSettings', () => {
 });
 
 describe('mirrorPatch', () => {
-  it('takes every differing field when the story was not known', () => {
+  it('takes every shared field when the story was not known, also those that are equal now', () => {
     const next = story({}, { maxWords: 2000, enableSplit: false, unlockTimer: '1d' });
     expect(mirrorPatch(undefined, next, local({ chapterPrice: 90 }))).toEqual({
-      maxWords: 2000,
       enableSplit: false,
-      unlockTimer: '1d',
+      maxWords: 2000,
+      minWords: 1000,
+      roundUp: false,
+      splitFromChapter: 1,
+      skipChapters: 0,
       chapterPrice: 0,
+      vipFromChapter: 51,
+      vipMinWords: 1450,
+      unlockTimer: '1d',
     });
   });
 
@@ -132,7 +139,9 @@ describe('mirrorPatch', () => {
   });
 
   it('never includes the pace, which only the server has', () => {
-    expect(mirrorPatch(undefined, story({}, { perTurn: 5, initialBatch: 0 }), local())).toEqual({});
+    const first = mirrorPatch(undefined, story({}, { perTurn: 5, initialBatch: 0 }), local());
+    expect(Object.keys(first).sort()).toEqual([...SHARED_FIELDS].sort());
+    expect(mirrorPatch(story(), story({}, { perTurn: 5, initialBatch: 0 }), local())).toEqual({});
   });
 });
 

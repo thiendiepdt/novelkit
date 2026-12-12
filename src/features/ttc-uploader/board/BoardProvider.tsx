@@ -9,6 +9,9 @@ import { BOARD_STORE_KEY, BoardEngine } from './boardEngine';
 import { bookSections } from './boardState';
 import { boardClient } from './client';
 
+/** A key typed by hand is used once the typing pauses, not at every character. */
+const KEY_SETTLE_MS = 800;
+
 /**
  * Keeps the app in step with the update-board server (desktop), whatever page is open: the
  * stories it publishes, the TTC cookies it uses, and the alerts. Sits outside `DripProvider`,
@@ -19,10 +22,12 @@ export function BoardProvider({ children }: { children: ReactNode }) {
   const apiKey = globalSettings.boardServer.apiKey;
 
   // The engine outlives renders: it reads the current settings through a ref.
-  const live = useRef({ apiKey, getSettingsForBook, updateBookSettings });
+  const live = useRef({ getSettingsForBook, updateBookSettings });
   useEffect(() => {
-    live.current = { apiKey, getSettingsForBook, updateBookSettings };
+    live.current = { getSettingsForBook, updateBookSettings };
   });
+  /** The key the engine works with: the setting, or the one before while another is being typed. */
+  const usedKey = useRef(apiKey);
 
   const [engine] = useState(
     () =>
@@ -30,7 +35,7 @@ export function BoardProvider({ children }: { children: ReactNode }) {
         now: () => Date.now(),
         load: () => storeGet(BOARD_STORE_KEY),
         save: (json) => storeSet(BOARD_STORE_KEY, json),
-        apiKey: () => live.current.apiKey,
+        apiKey: () => usedKey.current,
         client: boardClient,
         localAccounts: async () => {
           // Loaded on demand: the web build has no Tauri runtime to import.
@@ -73,12 +78,19 @@ export function BoardProvider({ children }: { children: ReactNode }) {
     };
   }, [engine]);
 
-  // Runs after the effect that updates `live`: the engine reads the new key.
-  const keyRef = useRef(apiKey);
   useEffect(() => {
-    if (keyRef.current === apiKey) return;
-    keyRef.current = apiKey;
-    engine.keyChanged();
+    if (usedKey.current === apiKey) return;
+    // Both in one step: the engine never meets the new key with what it knows of the old one.
+    const use = () => {
+      usedKey.current = apiKey;
+      engine.keyChanged();
+    };
+    if (apiKey === '') {
+      use();
+      return;
+    }
+    const timer = setTimeout(use, KEY_SETTLE_MS);
+    return () => clearTimeout(timer);
   }, [engine, apiKey]);
 
   const snapshot = useSyncExternalStore(engine.subscribe, engine.getSnapshot);

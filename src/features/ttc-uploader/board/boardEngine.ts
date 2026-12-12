@@ -11,6 +11,7 @@ import {
   type SharedSettings,
 } from './boardState';
 import { describeBoardError, type BoardClient } from './client';
+import { CookieSync } from './cookieSync';
 import { BoardApiError, type AccountView, type StoryView } from './types';
 
 export const BOARD_STORE_KEY = 'nk_ttc_board';
@@ -18,6 +19,8 @@ export const BOARD_STORE_KEY = 'nk_ttc_board';
 export const REFRESH_MS = 10 * 60_000;
 
 const STORY_LOCK = 'Truyện đang nổi bảng qua server: bấm "Gỡ khỏi server" để đăng cách khác';
+const BAD_LISTS = 'Server nổi bảng trả danh sách truyện không đọc được.';
+const LISTS_CHANGING = 'Chưa cập nhật được danh sách truyện từ server: danh sách vừa thay đổi trong lúc hỏi.';
 
 export interface BoardSnapshot {
   /** An API key is set. */
@@ -29,7 +32,7 @@ export interface BoardSnapshot {
   error: string | null;
   /** It failed because the server refused the key. */
   keyRefused: boolean;
-  /** Last successful refresh of this run. */
+  /** Last successful refresh of this run, with the key set now. */
   refreshedAt: number | null;
   activity: { bookId: number; text: string } | null;
   alerts: BoardAlert[];
@@ -50,25 +53,6 @@ export interface BoardDeps {
   /** setTimeout that returns its own cancel. */
   schedule(fn: () => void, ms: number): () => void;
 }
-
-/** Whether the server should get this machine's cookie of an account it already has. */
-function wantsCookie(server: AccountView, local: TtcAccountInfo): boolean {
-  // TTC refused this one already: it can repair nothing.
-  if (local.needsLogin) return false;
-  return server.status === 'needs_login' || (local.loggedInAt !== null && local.loggedInAt > server.loggedInAt);
-}
-
-/**
- * The server judged the cookie and said no. Not a lost or unreadable reply, nor a server in
- * trouble (5xx), nor a refused key (401): then nobody looked at the cookie.
- */
-const isRefusal = (e: unknown) =>
-  e instanceof BoardApiError &&
-  e.status >= 400 &&
-  e.status < 500 &&
-  e.status !== 401 &&
-  e.code !== 'network' &&
-  e.code !== 'bad_response';
 
 /**
  * What this app knows about the update-board server: the stories it publishes (they must not
@@ -91,21 +75,24 @@ export class BoardEngine {
 
   /** Goes up with every change of the lists: an answer asked for before the change is out of date. */
   private version = 0;
-  /** The refresh at work, and whether it was asked for again meanwhile. */
+  /** The refresh at work, and whether someone called `refresh` since its last question. */
   private running: Promise<void> | null = null;
-  private again = false;
-  /** The key changed and its lists did not come yet: those we have may be another user's. */
-  private listsOfOldKey = false;
-
-  /** Cookie syncs run one after the other. */
-  private syncing: Promise<void> = Promise.resolve();
-  /** Logins (username and moment) the server accepted or refused in this run of the app. */
-  private attempts = new Set<string>();
+  private wanted = false;
 
   private deps: BoardDeps;
+  private cookies: CookieSync;
 
   constructor(deps: BoardDeps) {
     this.deps = deps;
+    this.cookies = new CookieSync({
+      // Until a refresh succeeds with this key, the accounts may be those of another user (saved
+      // in an earlier run, or before the key changed): no cookie goes out on their account.
+      key: () => (this.started && this.refreshedAt !== null ? deps.apiKey() : ''),
+      accounts: () => this.state.accounts,
+      localAccounts: () => deps.localAccounts(),
+      syncAccount: (key, username) => deps.client.syncAccount(key, username),
+      accepted: (account) => this.setAccount(account),
+    });
     this.state = loadBoardState(deps.load());
     this.snap = this.makeSnapshot();
   }
@@ -141,30 +128,35 @@ export class BoardEngine {
   }
 
   /**
-   * Ask the server for the lists. Never rejects: a failure is `error` in the snapshot. A call
-   * while another refresh is at work queues one more after it, whatever the number of calls, so
-   * the lists are always at least as recent as the call when the promise resolves.
+   * Ask the server for the lists. When the promise resolves, either they are at least as recent
+   * as this call, or `error` in the snapshot says why not; it never rejects. Calls made while a
+   * refresh is at work are answered together by one more question after the current one.
+   * Without a key, or once stopped (also meanwhile), nothing is asked and `error` is not set.
    */
   refresh(): Promise<void> {
     if (!this.started || !this.deps.apiKey()) return Promise.resolve();
-    this.again = true;
+    this.wanted = true;
     // With a key, `runRefreshes` awaits at least once before it clears `running`.
     this.running ??= this.runRefreshes();
     return this.running;
   }
 
   keyChanged() {
-    // The last failure was about the old key. The stories stay: they are still published.
+    // All that was about the old key. The stories stay: they are still published.
     this.error = null;
     this.keyRefused = false;
-    this.listsOfOldKey = true;
+    this.refreshedAt = null;
+    this.cookies.keyChanged();
     this.emit();
     void this.refresh();
   }
 
-  /** The TTC logins of this machine changed: a newer cookie goes to the server right away. */
+  /**
+   * The TTC logins of this machine changed: a newer cookie goes to the server right away. Does
+   * nothing before the first successful refresh, which syncs the cookies itself.
+   */
   accountsChanged(): Promise<void> {
-    return this.syncCookies();
+    return this.cookies.run();
   }
 
   /** Drop a story from this machine's copy, when the server cannot be asked to remove it. */
@@ -179,91 +171,66 @@ export class BoardEngine {
   private async runRefreshes() {
     this.cancelTimer?.();
     this.cancelTimer = null;
-    let askedAgain = false;
-    while (this.again && this.started) {
-      this.again = false;
+    // Questions left for those who called so far. An answer out of date is asked for once more,
+    // not for as long as the lists keep changing.
+    let left = 0;
+    while (this.started && (this.wanted || left > 0)) {
       const key = this.deps.apiKey();
       if (!key) break;
+      if (this.wanted) left = 2;
+      this.wanted = false;
+      left--;
       const outcome = await this.ask(key);
-      if (outcome === 'other-key') this.again = true;
-      // Once: a list that keeps changing is asked for again at the next refresh.
-      if (outcome === 'stale' && !askedAgain) {
-        askedAgain = true;
-        this.again = true;
-      }
+      if (outcome === 'answered') left = 0;
+      else if (outcome === 'other-key') this.wanted = true;
+      else if (left === 0 && !this.wanted) this.fail(new BoardApiError(0, 'stale', LISTS_CHANGING));
     }
     this.running = null;
     this.scheduleRefresh(REFRESH_MS);
   }
 
-  private async ask(key: string): Promise<'done' | 'stale' | 'other-key'> {
+  /**
+   * One question, up to the alerts. `answered`: the lists are in, or `error` is set (or the engine
+   * was stopped). Otherwise the answer was dropped: `stale`, the lists changed while it was on its
+   * way; `other-key`, it is about another user.
+   */
+  private async ask(key: string): Promise<'answered' | 'stale' | 'other-key'> {
     const version = this.version;
     try {
-      const { stories, accounts } = await this.deps.client.overview(key);
-      if (!this.started) return 'done';
-      // The answer is about another user.
+      const lists = await this.deps.client.overview(key);
+      if (!this.started) return 'answered';
       if (this.deps.apiKey() !== key) return 'other-key';
+      if (!Array.isArray(lists?.stories) || !Array.isArray(lists.accounts)) {
+        throw new BoardApiError(0, 'bad_response', BAD_LISTS);
+      }
+      if (this.version !== version) return 'stale';
       this.error = null;
       this.keyRefused = false;
-      if (this.version !== version) {
-        this.emit();
-        return 'stale';
-      }
-      this.setLists(stories, accounts);
+      this.setLists(lists.stories, lists.accounts);
       this.refreshedAt = this.deps.now();
-      this.listsOfOldKey = false;
       this.emit();
 
-      await this.syncCookies();
-      if (!this.started) return 'done';
+      await this.cookies.run();
+      // A login made during that sync queued another: its cookie may settle an alert as well.
+      await this.cookies.idle();
+      if (!this.started) return 'answered';
       if (this.deps.apiKey() !== key) return 'other-key';
       this.raiseAlerts();
     } catch (e) {
-      if (!this.started) return 'done';
+      if (!this.started) return 'answered';
       if (this.deps.apiKey() !== key) return 'other-key';
-      this.error = describeBoardError(e);
-      this.keyRefused = e instanceof BoardApiError && e.status === 401;
-      this.emit();
+      this.fail(e);
     }
-    return 'done';
+    return 'answered';
   }
 
-  // ─── TTC cookies ─────────────────────────────────────────
-
-  /** One sync at a time, so two never push the same cookie; resolves when this one is done. */
-  private syncCookies(): Promise<void> {
-    this.syncing = this.syncing
-      .then(() => this.syncOnce())
-      .catch((e) => console.error('TTC cookie sync failed:', e));
-    return this.syncing;
+  private fail(e: unknown) {
+    this.error = describeBoardError(e);
+    this.keyRefused = e instanceof BoardApiError && e.status === 401;
+    this.emit();
   }
 
-  private async syncOnce() {
-    const key = this.deps.apiKey();
-    if (!this.started || !key || this.listsOfOldKey || this.state.accounts.length === 0) return;
-    const logins = await this.deps.localAccounts();
-    for (const { username } of this.state.accounts) {
-      if (!this.started || this.deps.apiKey() !== key) return;
-      const login = logins.find((a) => a.username === username);
-      // Looked up again: a refresh may have come in while another account was synced.
-      const known = this.state.accounts.find((a) => a.username === username);
-      if (!login || !known || !wantsCookie(known, login)) continue;
-      const attempt = JSON.stringify([username, login.loggedInAt]);
-      if (this.attempts.has(attempt)) continue;
-
-      let accepted: AccountView | null = null;
-      try {
-        // Rust reads the cookie itself; it never comes through here.
-        accepted = await this.deps.client.syncAccount(key, username);
-      } catch (e) {
-        if (!isRefusal(e)) continue;
-      }
-      if (this.deps.apiKey() !== key) return;
-      this.attempts.add(attempt);
-      if (accepted && this.started) this.setAccount(accepted);
-    }
-  }
-
+  /** The server's answer about an account it has. */
   private setAccount(account: AccountView) {
     const { username, status } = account;
     this.setLists(

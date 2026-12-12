@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { BoardServerSettingsSection } from './BoardServerSettingsSection';
 
@@ -64,8 +64,12 @@ describe('BoardServerSettingsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra key' }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalled());
     fireEvent.change(screen.getByPlaceholderText('tên:key'), { target: { value: 'a:c' } });
-    resolve({ id: 1, name: 'thiendiepdt', email: null, role: 'uploader' });
-    await new Promise((r) => setTimeout(r, 20));
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Kiểm tra key' });
+    expect(button.disabled).toBe(true);
+    await act(async () => resolve({ id: 1, name: 'thiendiepdt', email: null, role: 'uploader' }));
+    // The answer was handled…
+    expect(button.disabled).toBe(false);
+    // …and not shown.
     expect(screen.queryByText(/Key đúng/)).toBeNull();
   });
 });

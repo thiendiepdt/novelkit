@@ -66,6 +66,8 @@ export function diffSettings<T extends Partial<StorySettings>>(base: StorySettin
 /**
  * What the local per-book settings must take from the server; fields with an unsaved edit are
  * left out. A field was edited when it differs from what the server gave last (`previous`).
+ * A story seen for the first time takes every field, also the equal ones: they become its own
+ * values, so a later change of the global settings is not taken for an edit of the story.
  */
 export function mirrorPatch(
   previous: StoryView | undefined,
@@ -73,8 +75,7 @@ export function mirrorPatch(
   local: SharedSettings,
 ): Partial<SharedSettings> {
   const fields = SHARED_FIELDS.filter(
-    (field) =>
-      local[field] !== next.settings[field] && (!previous || local[field] === previous.settings[field]),
+    (field) => !previous || (local[field] === previous.settings[field] && local[field] !== next.settings[field]),
   );
   return Object.fromEntries(fields.map((field) => [field, next.settings[field]]));
 }
