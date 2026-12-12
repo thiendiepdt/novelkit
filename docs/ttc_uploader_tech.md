@@ -491,7 +491,9 @@ board_push (Rust)
   POST …/originals { sourceMode, originals: [{ splitOrdinal, title, hash }] } pins the whole list
   missing_contents → start again from the check, once; 409 conflict on the pin → once more
   every call: up to 3 tries, 2 s apart, when the server was not reached, answered 5xx or the reply was lost (all are idempotent); a 4xx is final
-  refused before any request: an empty folder (pinning [] would wipe the story), a chapter that cannot fit a request alone
+  refused before any request: an empty folder (pinning [] would wipe the story), a title over 500 characters (title_too_long:
+    the server takes no longer one; usually "Dòng đầu = tên chương" on files without a title line), a chapter that cannot fit a request alone
+  a refusal about one content (details.hash: invalid_content, hash_mismatch) is told with the title of its chapter
 ```
 
 - `sent` counts the texts the server lacked (equal contents are sent once), `total` all original chapters. The progress event's `total` is the texts to send, not the chapters.
@@ -503,6 +505,8 @@ board_push (Rust)
 ### Lists, refresh, alerts
 
 `board_overview` fetches `/api/stories` and `/api/accounts` together. The engine asks every `REFRESH_MS` (10 min), at start, when a story is opened (`handleSelectBook`), when a scan starts, and when the key changes (typed keys settle for 800 ms, so a half-typed key is not sent). Calls made while one is at work share one more question after it; an answer asked for before the lists changed (`version`) is dropped, and the engine asks again. After a successful refresh it syncs the cookies, then raises alerts.
+
+Time limits (`board_server.rs`): 10 s to connect; 30 s in all for `board_me` and `board_overview`, which the server answers by itself, so that one that hangs does not hold up a scan; 120 s for every other call (creating a story and syncing a cookie make the server ask TTC).
 
 Alerts (`alertsOf`): an account `needs_login` ("Cần đăng nhập lại TTC", button "Đăng nhập lại"), and a story in `error` ("Nổi bảng qua server đã dừng", button "Mở truyện"; not when its account needs a login: one alert, not two). Each is shown in `BoardAlerts` while it holds; the desktop notification goes out once per alert (`alerted` is saved; a key leaves it when the incident is over).
 

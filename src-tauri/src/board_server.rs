@@ -28,6 +28,11 @@ pub const ORIGIN_ENV: &str = "NOVELKIT_BOARD_ORIGIN";
 
 /// Creating a story and syncing a cookie make the server call TTC: give it time.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// The lists and the owner of the key come from the server alone, without TTC: when it takes
+/// longer, it hangs, and a scan or the start of the app waits for them.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// For every call: a server that does not even take the connection is not there.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// The server accepts 100 items and 4 MiB (4 194 304 bytes) per request.
 const PUSH_MAX_ITEMS: usize = 100;
 /// Ours is lower than the server's: a safety margin for the JSON the server measures.
@@ -35,6 +40,10 @@ const PUSH_MAX_BODY: usize = 4_000_000;
 /// Hashes per check request. The server only limits the body (4 MiB); this keeps a story of
 /// tens of thousands of chapters far from it (a hash is about 67 bytes: 10 000 are ~670 KB).
 const CHECK_MAX_HASHES: usize = 10_000;
+/// Longest chapter title the server takes, in UTF-16 units (it is JavaScript).
+const TITLE_MAX: usize = 500;
+/// Characters of a title that an error shows.
+const TITLE_SHOWN: usize = 80;
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const PROGRESS_EVENT: &str = "board://push-progress";
@@ -96,7 +105,7 @@ fn resolve_key(given: &str) -> Result<String, BoardError> {
         return Err(BoardError::new(
             0,
             "no_key",
-            "Chưa có khoá kết nối server nổi bảng: nhập ở Cài đặt → Nổi bảng.",
+            "Chưa có khoá kết nối server nổi bảng: nhập ở Cài đặt → Server nổi bảng.",
         ));
     }
     if !given.chars().all(|c| c.is_ascii_graphic()) {
@@ -162,13 +171,18 @@ fn parse_reply(status: u16, body: &str) -> Result<Value, BoardError> {
         .ok_or_else(bad)
 }
 
+fn client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .http1_allow_obsolete_multiline_headers_in_responses(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+}
+
 /// The client of the server: built once, follows no redirect (see the module comment).
 fn board_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .http1_allow_obsolete_multiline_headers_in_responses(true)
-            .redirect(reqwest::redirect::Policy::none())
+        client_builder()
             .build()
             .expect("failed to initialize the board HTTP client")
     })
@@ -180,11 +194,26 @@ async fn call(
     key: &str,
     body: Option<&Value>,
 ) -> Result<Value, BoardError> {
-    call_at(&origin(), method, path, key, body).await
+    call_at(&origin(), REQUEST_TIMEOUT, method, path, key, body).await
 }
 
+/// A GET that the server answers by itself (see `READ_TIMEOUT`).
+async fn read(path: &str, key: &str) -> Result<Value, BoardError> {
+    call_at(
+        &origin(),
+        READ_TIMEOUT,
+        reqwest::Method::GET,
+        path,
+        key,
+        None,
+    )
+    .await
+}
+
+/// `limit` covers the whole call, from connecting to the last byte of the answer.
 async fn call_at(
     origin: &str,
+    limit: Duration,
     method: reqwest::Method,
     path: &str,
     key: &str,
@@ -192,7 +221,7 @@ async fn call_at(
 ) -> Result<Value, BoardError> {
     let mut request = board_client()
         .request(method, format!("{}{}", origin, path))
-        .timeout(REQUEST_TIMEOUT)
+        .timeout(limit)
         .header("Accept", "application/json")
         .header(
             "User-Agent",
@@ -308,6 +337,38 @@ where
     }
 }
 
+/// A chapter's title for an error, cut when it is long: it may be a whole paragraph.
+fn shown_title(title: &str) -> String {
+    let mut chars = title.chars();
+    let mut shown: String = chars.by_ref().take(TITLE_SHOWN).collect();
+    if chars.next().is_some() {
+        shown.push('…');
+    }
+    shown
+}
+
+/// Say which chapter a refusal is about when the server names its content (`details.hash`).
+fn name_chapter(
+    mut error: BoardError,
+    originals: &[OriginalInput],
+    hashes: &[String],
+) -> BoardError {
+    let chapter = error
+        .details
+        .as_ref()
+        .and_then(|d| d.get("hash"))
+        .and_then(Value::as_str)
+        .and_then(|hash| hashes.iter().position(|h| h == hash));
+    if let Some(i) = chapter {
+        error.message = format!(
+            "Chương \"{}\": {}",
+            shown_title(&originals[i].title),
+            error.message
+        );
+    }
+    error
+}
+
 /// Cut the contents into requests of at most `PUSH_MAX_ITEMS` items and `PUSH_MAX_BODY`
 /// bytes of JSON (measured as sent: escaped, wrapper included). `chapter_titles[i]` names
 /// `contents[i]` for the error of one that cannot fit alone.
@@ -331,7 +392,8 @@ fn batch_contents(
                 "chapter_too_large",
                 format!(
                     "Chương \"{}\" quá lớn ({} byte), vượt giới hạn gửi lên server nổi bảng.",
-                    chapter_titles[i], item_size
+                    shown_title(chapter_titles[i]),
+                    item_size
                 ),
             ));
         }
@@ -381,6 +443,21 @@ where
             "no_chapters",
             "Folder không có chương nào để đẩy lên server",
         ));
+    }
+    for o in originals {
+        let length = o.title.encode_utf16().count();
+        if length > TITLE_MAX {
+            return Err(BoardError::new(
+                0,
+                "title_too_long",
+                format!(
+                    "Tên chương \"{}\" dài {} ký tự, server nổi bảng chỉ nhận tối đa {}. Nếu đang bật \"Dòng đầu = tên chương\" thì dòng đầu của mỗi file phải là tên chương, không phải nội dung.",
+                    shown_title(&o.title),
+                    length,
+                    TITLE_MAX
+                ),
+            ));
+        }
     }
     let base = format!("/api/stories/{}", story_id);
     let hashes: Vec<String> = originals.iter().map(|o| sha256_hex(&o.content)).collect();
@@ -487,7 +564,8 @@ where
                 }
             }
         }
-        .await?;
+        .await
+        .map_err(|e| name_chapter(e, originals, &hashes))?;
         match round {
             Round::Done(story) => {
                 return Ok(PushResult {
@@ -519,17 +597,15 @@ fn id_path(story_id: i64, rest: &str) -> String {
 #[tauri::command]
 pub async fn board_me(api_key: String) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
-    call(reqwest::Method::GET, "/api/me", &key, None).await
+    read("/api/me", &key).await
 }
 
 /// Stories and accounts of the key's owner, fetched together.
 #[tauri::command]
 pub async fn board_overview(api_key: String) -> Result<Value, BoardError> {
     let key = resolve_key(&api_key)?;
-    let (stories, accounts) = futures::join!(
-        call(reqwest::Method::GET, "/api/stories", &key, None),
-        call(reqwest::Method::GET, "/api/accounts", &key, None),
-    );
+    let (stories, accounts) =
+        futures::join!(read("/api/stories", &key), read("/api/accounts", &key));
     Ok(serde_json::json!({ "stories": stories?, "accounts": accounts? }))
 }
 
@@ -1057,6 +1133,134 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_content_names_its_chapter() {
+        for code in ["invalid_content", "hash_mismatch"] {
+            let fake = Fake::default();
+            let refusal = BoardError {
+                details: Some(json!({ "hash": sha256_hex("b") })),
+                ..BoardError::new(400, code, "Nội dung bị từ chối")
+            };
+            fake.fail_once("/contents", refusal);
+            let originals = [orig(1, "A", "a"), orig(2, "Chương 2: Hai", "b")];
+            let error = run(&fake, &originals, |_, _| {}).unwrap_err();
+            assert_eq!(
+                error.message,
+                "Chương \"Chương 2: Hai\": Nội dung bị từ chối"
+            );
+            assert_eq!((error.status, error.code.as_str()), (400, code));
+            assert_eq!(error.details, Some(json!({ "hash": sha256_hex("b") })));
+        }
+    }
+
+    #[test]
+    fn a_refusal_about_no_known_chapter_keeps_its_words() {
+        for details in [None, Some(json!({ "hash": "0" })), Some(json!({}))] {
+            let fake = Fake::default();
+            let refusal = BoardError {
+                details,
+                ..BoardError::new(400, "invalid_content", "Nội dung bị từ chối")
+            };
+            fake.fail_once("/contents", refusal);
+            let error = run(&fake, &[orig(1, "A", "a")], |_, _| {}).unwrap_err();
+            assert_eq!(error.message, "Nội dung bị từ chối");
+        }
+    }
+
+    #[test]
+    fn a_title_over_the_limit_is_refused_before_any_request() {
+        let fake = Fake::default();
+        let long = format!("Hắn mở mắt{}", "ra".repeat(250));
+        let error = run(&fake, &[orig(1, "A", "a"), orig(2, &long, "b")], |_, _| {}).unwrap_err();
+        assert_eq!((error.status, error.code.as_str()), (0, "title_too_long"));
+        assert!(error.message.contains("\"Hắn mở mắtrara"));
+        assert!(error.message.contains("510 ký tự"));
+        assert!(error.message.contains("Dòng đầu = tên chương"));
+        assert!(error.message.chars().count() < 350, "{}", error.message);
+        assert!(fake.paths().is_empty());
+    }
+
+    #[test]
+    fn titles_are_measured_like_the_server_does() {
+        // JavaScript counts UTF-16 units: an accented letter is one, an emoji two.
+        let fake = Fake::default();
+        run(&fake, &[orig(1, &"ế".repeat(500), "a")], |_, _| {}).unwrap();
+        run(&fake, &[orig(1, &"😀".repeat(250), "a")], |_, _| {}).unwrap();
+        let error = run(&fake, &[orig(1, &"😀".repeat(251), "a")], |_, _| {}).unwrap_err();
+        assert_eq!(error.code, "title_too_long");
+    }
+
+    #[test]
+    fn long_titles_are_cut_in_every_error_that_names_a_chapter() {
+        let title = "ế".repeat(400);
+        let shown = format!("\"{}…\"", "ế".repeat(80));
+
+        let refused = Fake::default();
+        refused.fail_once(
+            "/contents",
+            BoardError {
+                details: Some(json!({ "hash": sha256_hex("a") })),
+                ..BoardError::new(400, "invalid_content", "x")
+            },
+        );
+        let error = run(&refused, &[orig(1, &title, "a")], |_, _| {}).unwrap_err();
+        assert_eq!(error.message, format!("Chương {}: x", shown));
+
+        let huge = "x".repeat(4_100_000);
+        let error = run(&Fake::default(), &[orig(1, &title, &huge)], |_, _| {}).unwrap_err();
+        assert_eq!(error.code, "chapter_too_large");
+        assert!(error.message.contains(&shown));
+    }
+
+    #[test]
+    fn a_missing_key_sends_the_user_to_the_right_settings() {
+        let error = resolve_key("").unwrap_err();
+        assert!(error.message.contains("Cài đặt → Server nổi bảng"));
+    }
+
+    /// A server that takes a request and never answers, until the client gives up.
+    fn hanging_server() -> (String, std::thread::JoinHandle<()>) {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            while matches!(conn.read(&mut buf), Ok(n) if n > 0) {}
+        });
+        (origin, server)
+    }
+
+    #[test]
+    fn a_server_that_hangs_is_given_up_after_the_limit_of_the_call() {
+        let (origin, server) = hanging_server();
+        let started = std::time::Instant::now();
+        let limit = Duration::from_millis(300);
+        let error = tauri::async_runtime::block_on(call_at(
+            &origin,
+            limit,
+            Method::GET,
+            "/api/stories",
+            "key",
+            None,
+        ))
+        .unwrap_err();
+        assert!(started.elapsed() >= limit);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!((error.status, error.code.as_str()), (0, "network"));
+        assert!(error.message.contains("hết thời gian chờ"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn connecting_is_given_up_long_before_a_slow_answer() {
+        // A host that does not answer at all cannot be had in a test: look at the setting.
+        let client = format!("{:?}", client_builder());
+        assert!(client.contains("connect_timeout: 10s"), "{}", client);
+        assert_eq!(READ_TIMEOUT, Duration::from_secs(30));
+        assert_eq!(REQUEST_TIMEOUT, Duration::from_secs(120));
+    }
+
+    #[test]
     fn only_pause_and_resume_make_a_path() {
         assert_eq!(action_path(5, "pause").unwrap(), "/api/stories/5/pause");
         assert_eq!(action_path(5, "resume").unwrap(), "/api/stories/5/resume");
@@ -1089,6 +1293,7 @@ mod tests {
         });
         let error = tauri::async_runtime::block_on(call_at(
             &origin,
+            REQUEST_TIMEOUT,
             Method::PUT,
             "/api/accounts/u",
             "key",
