@@ -4,7 +4,7 @@ import type { StorySettings, StoryView } from '@/features/ttc-uploader/board/typ
 import { ABANDON_DAYS as APP_ABANDON_DAYS, DEFAULT_REUP_FROM_DAYS } from '@/features/ttc-uploader/utils/abandon';
 import { applyChapterPrices, parseLocalChapters } from '@/features/ttc-uploader/utils/localChapters';
 import { boardPace } from './boardPace';
-import { ABANDON_DAYS, MAX_WORDS, MIN_WORDS, REUP_FROM_DAYS, SPLIT_EXAMPLES, VIP_EXAMPLE } from './examples';
+import { ABANDON_DAYS, MAX_WORDS, MIN_WORDS, REUP_FROM_DAYS, SORT_EXAMPLES, SPLIT_EXAMPLES, VIP_EXAMPLE } from './examples';
 
 describe('the numbers of the pictures are what the app does', () => {
   it.each(SPLIT_EXAMPLES)('cuts a chapter of $total words into $parts', ({ total, parts }) => {
@@ -17,6 +17,19 @@ describe('the numbers of the pictures are what the app does', () => {
     // The title counts for a few words.
     expect(chapters.map((c) => Math.floor(c.word_count / 100) * 100)).toEqual(parts);
     expect(chapters.map((c) => c.title)).toEqual(parts.map((_, i) => `Chương 1: Tên (${i + 1}/${parts.length})`));
+  });
+
+  it.each(SORT_EXAMPLES)('sorts: $title', ({ files, byName, byFile }) => {
+    // The order in which the app reads a folder: the first number of each file name.
+    const numbers = files.map((f) => Number(/\d+/.exec(f.name)![0]));
+    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    const read = (localSortMode: 'name' | 'file') =>
+      parseLocalChapters(files.map((f) => ({ name: f.name, text: `${f.chapter}\n\nNội dung.` })), {
+        enableSplit: false, maxWords: MAX_WORDS, minWords: MIN_WORDS, roundUp: false, splitFromChapter: 1,
+        localSortMode, fileFirstLineTitle: false, skipChapters: 0,
+      }).map((c) => c.title);
+    expect(read('name')).toEqual(byName);
+    expect(read('file')).toEqual(byFile);
   });
 
   it('prices the same chapters', () => {

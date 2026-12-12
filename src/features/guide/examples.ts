@@ -26,3 +26,36 @@ export const VIP_EXAMPLE = {
 /** Days without a new chapter until TTC takes a story for abandoned, and from when the app preselects it. */
 export const ABANDON_DAYS = 12;
 export const REUP_FROM_DAYS = 7;
+
+/** Folders where the two choices of "Sắp xếp" differ. The files are in the order the app reads them. */
+export const SORT_EXAMPLES: {
+  title: string;
+  files: { name: string; chapter: string }[];
+  byName: string[];
+  byFile: string[];
+  right: 'name' | 'file';
+}[] = [
+  {
+    title: 'tên file là ngày dịch, không theo thứ tự chương',
+    files: [
+      { name: '10-12.txt', chapter: 'Chương 2: Gặp gỡ' },
+      { name: '11-12.txt', chapter: 'Chương 1: Xuống núi' },
+      { name: '12-12.txt', chapter: 'Chương 3: Vào thành' },
+    ],
+    byName: ['Chương 1: Xuống núi', 'Chương 2: Gặp gỡ', 'Chương 3: Vào thành'],
+    byFile: ['Chương 2: Gặp gỡ', 'Chương 1: Xuống núi', 'Chương 3: Vào thành'],
+    right: 'name',
+  },
+  {
+    title: 'truyện có hai quyển, quyển 2 đếm lại từ Chương 1',
+    files: [
+      { name: '1.txt', chapter: 'Chương 1: Bái sư' },
+      { name: '2.txt', chapter: 'Chương 2: Học kiếm' },
+      { name: '3.txt', chapter: 'Chương 1: Rời phái' },
+      { name: '4.txt', chapter: 'Chương 2: Trả thù' },
+    ],
+    byName: ['Chương 1: Bái sư', 'Chương 1: Rời phái', 'Chương 2: Học kiếm', 'Chương 2: Trả thù'],
+    byFile: ['Chương 1: Bái sư', 'Chương 2: Học kiếm', 'Chương 1: Rời phái', 'Chương 2: Trả thù'],
+    right: 'file',
+  },
+];
