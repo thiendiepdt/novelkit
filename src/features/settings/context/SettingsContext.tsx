@@ -75,6 +75,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         agy: { ...DEFAULT_SETTINGS.ai.agy, ...(globalSettings?.ai?.agy || {}) },
       },
       meoTruyen: { ...DEFAULT_SETTINGS.meoTruyen, ...(globalSettings?.meoTruyen || {}) },
+      boardServer: { ...DEFAULT_SETTINGS.boardServer, ...(globalSettings?.boardServer || {}) },
     };
 
     const getSettingsForBookMerged = (bookId?: number): AppSettings => {
@@ -93,6 +94,7 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         },
         ai: mergedGlobalSettings.ai,
         meoTruyen: mergedGlobalSettings.meoTruyen,
+        boardServer: mergedGlobalSettings.boardServer,
       };
     };
 

@@ -1,8 +1,8 @@
 import React from 'react';
-import { Settings, Scissors, Rocket, Sparkles, Cat } from 'lucide-react';
+import { Settings, Scissors, Rocket, Sparkles, Cat, TrendingUp } from 'lucide-react';
 import { Tooltip } from '@/shared/components';
 
-export type SettingsCategory = 'general' | 'splitter' | 'ttcUploader' | 'ai' | 'meoTruyen';
+export type SettingsCategory = 'general' | 'splitter' | 'ttcUploader' | 'ai' | 'meoTruyen' | 'boardServer';
 
 interface SettingsSidebarProps {
   activeCategory: SettingsCategory;
@@ -15,6 +15,7 @@ const CATEGORIES: { id: SettingsCategory; label: string; icon: React.ReactNode; 
   { id: 'ttcUploader', label: 'TTC Uploader', icon: <Rocket size={16} />, tooltip: 'Cấu hình đẩy chương lên TTC' },
   { id: 'ai', label: 'AI', icon: <Sparkles size={16} />, tooltip: 'Cấu hình API AI (Gemini / OpenAI compatible) cho AI điền hồ sơ truyện' },
   { id: 'meoTruyen', label: 'Mèo Truyện', icon: <Cat size={16} />, tooltip: 'Token nạp truyện lên meotruyen.com' },
+  { id: 'boardServer', label: 'Server nổi bảng', icon: <TrendingUp size={16} />, tooltip: 'API key của server tự đăng chương để nổi bảng' },
 ];
 
 export function SettingsSidebar({ activeCategory, onSelectCategory }: SettingsSidebarProps) {

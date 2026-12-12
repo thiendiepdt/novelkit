@@ -1,0 +1,85 @@
+import { invoke } from '@tauri-apps/api/core';
+import { BoardApiError } from './types';
+import type { AccountView, Me, SourceMode, StorySettings, StoryView } from './types';
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/** Rust rejects with `{ status, code, message, details }`; anything else is a bare failure. */
+function toApiError(e: unknown): BoardApiError {
+  if (e instanceof BoardApiError) return e;
+  if (isRecord(e) && typeof e.message === 'string') {
+    return new BoardApiError(
+      typeof e.status === 'number' ? e.status : 0,
+      typeof e.code === 'string' ? e.code : 'unknown',
+      e.message,
+      e.details,
+    );
+  }
+  return new BoardApiError(0, 'unknown', e instanceof Error ? e.message : typeof e === 'string' ? e : 'Lỗi không rõ.');
+}
+
+async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (e) {
+    throw toApiError(e);
+  }
+}
+
+/** One original chapter sent to the server. */
+export interface OriginalInput {
+  splitOrdinal: number;
+  title: string;
+  content: string;
+}
+
+export interface CreateStoryInput {
+  [key: string]: unknown;
+}
+
+/** Calls to the update-board server, through the Rust commands. The key is always the first argument. */
+export const boardClient = {
+  me: (apiKey: string) => call<Me>('board_me', { apiKey }),
+  overview: (apiKey: string) => call<{ stories: StoryView[]; accounts: AccountView[] }>('board_overview', { apiKey }),
+  syncAccount: (apiKey: string, username: string) => call<AccountView>('board_sync_account', { apiKey, username }),
+  createStory: (apiKey: string, input: CreateStoryInput) => call<StoryView>('board_create_story', { apiKey, input }),
+  updateSettings: (apiKey: string, storyId: number, settings: StorySettings) =>
+    call<StoryView>('board_update_settings', { apiKey, storyId, settings }),
+  storyAction: (apiKey: string, storyId: number, action: 'pause' | 'resume') =>
+    call<StoryView>('board_story_action', { apiKey, storyId, action }),
+  removeStory: (apiKey: string, storyId: number) => call<{ deleted: boolean }>('board_remove_story', { apiKey, storyId }),
+  push: (apiKey: string, storyId: number, sourceMode: SourceMode, originals: OriginalInput[]) =>
+    call<{ story: StoryView; sent: number; total: number }>('board_push', { apiKey, storyId, sourceMode, originals }),
+};
+
+export type BoardClient = typeof boardClient;
+
+const FIELD_LABELS: Record<string, string> = {
+  enableSplit: 'Tự động chia',
+  maxWords: 'Max',
+  minWords: 'Min',
+  roundUp: 'Round Up',
+  splitFromChapter: 'Từ chương',
+  skipChapters: 'Bỏ qua',
+  chapterPrice: 'VIP',
+  vipFromChapter: 'VIP từ chương',
+  vipMinWords: 'VIP tối thiểu',
+  unlockTimer: 'Mở khóa',
+  initialBatch: 'Đợt đầu',
+  perTurn: 'Mỗi lượt',
+};
+
+/** A failure in words the user can act on. */
+export function describeBoardError(e: unknown): string {
+  const err = toApiError(e);
+  if (err.status === 401) {
+    return 'Server không nhận API key này (sai hoặc đã bị thu hồi). Kiểm tra ở Cài đặt → Server nổi bảng.';
+  }
+  const field = err.code === 'invalid_settings' && isRecord(err.details) ? err.details.field : undefined;
+  if (typeof field === 'string' && FIELD_LABELS[field]) {
+    // The server's message starts with the raw field name: swap it for the toolbar label.
+    const rest = err.message.startsWith(field) ? err.message.slice(field.length).trimStart() : err.message;
+    return `${FIELD_LABELS[field]}: ${rest}`;
+  }
+  return err.message;
+}

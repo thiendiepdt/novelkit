@@ -64,6 +64,11 @@ export interface MeoTruyenSettings {
   token: string;
 }
 
+export interface BoardServerSettings {
+  /** `name:key` issued by the owner of the update-board server; empty = not set up. */
+  apiKey: string;
+}
+
 export interface AppSettings {
   splitter: SplitterSettings;
   ttcUploader: TtcUploaderSettings;
@@ -71,6 +76,8 @@ export interface AppSettings {
   ai: AiSettings;
   /** Global only. */
   meoTruyen: MeoTruyenSettings;
+  /** Global only. */
+  boardServer: BoardServerSettings;
 }
 
 export type PerBookSettings = Partial<{
@@ -110,4 +117,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
     agy: { model: '', path: '' },
   },
   meoTruyen: { token: '' },
+  boardServer: { apiKey: '' },
 };

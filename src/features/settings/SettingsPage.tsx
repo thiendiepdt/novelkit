@@ -11,6 +11,7 @@ import { useActiveTtcAccount } from '@/features/ttc-uploader/hooks/useActiveTtcA
 import { useTtcBooks } from '@/features/ttc-uploader/hooks/useTtcBooks';
 import { Settings, X, RotateCcw } from 'lucide-react';
 import { MeoTruyenSettingsSection } from './components/MeoTruyenSettingsSection';
+import { BoardServerSettingsSection } from './components/BoardServerSettingsSection';
 import { AgySettingsSection } from './components/AgySettingsSection';
 
 interface SettingsPanelProps {
@@ -372,6 +373,14 @@ export function SettingsPanel({ onClose, initialBookId, initialBookTitle, initia
           <MeoTruyenSettingsSection
             token={globalSettings.meoTruyen.token}
             onChange={(token) => updateGlobalSettings('meoTruyen', { token })}
+          />
+        );
+
+      case 'boardServer':
+        return (
+          <BoardServerSettingsSection
+            apiKey={globalSettings.boardServer.apiKey}
+            onChange={(apiKey) => updateGlobalSettings('boardServer', { apiKey })}
           />
         );
 
