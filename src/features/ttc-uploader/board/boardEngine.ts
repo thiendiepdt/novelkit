@@ -184,6 +184,9 @@ export class BoardEngine {
     this.error = null;
     this.keyRefused = false;
     this.refreshedAt = null;
+    // Without a key nobody is asked whether they still hold. What was notified stays known
+    // (`alerted`), so the same incidents are not notified again when the key is back.
+    if (!this.deps.apiKey()) this.alerts = [];
     this.cookies.keyChanged();
     this.emit();
     void this.refresh();

@@ -298,7 +298,7 @@ export function SyncScanModal({ account, onClose, onOpenBook }: SyncScanModalPro
                       <p className="text-xs text-gold font-semibold mt-0.5" style={{ animation: 'overlayIn 0.3s ease-out' }}>
                         {state.newCount > 0
                           ? `Đẩy lên server: ${state.newCount} chương TTC chưa có`
-                          : 'Đẩy lên server: folder có thay đổi so với lần đẩy trước'}
+                          : 'Đẩy lại folder lên server: folder có thay đổi, hoặc server đang báo lỗi truyện này'}
                       </p>
                     )}
                     {state.kind === 'server-busy' && (

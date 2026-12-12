@@ -11,7 +11,7 @@ import type { StoryView } from './types';
 
 export type FolderCheck =
   | { kind: 'invalid'; reason: string }
-  /** Nothing changed since this machine's last push. */
+  /** Nothing changed since this machine's last push, and the server reports no error of the story. */
   | { kind: 'same'; originals: number }
   | {
       kind: 'ready';
@@ -86,7 +86,10 @@ export async function checkFolder(
     const opts: LocalParseOptions = { ...parseOptionsFromSettings(settings), ...split };
     const { digest, count } = await cut(() => deps.parser().manifestInfo(files, opts));
     if (count === 0) throw new FolderError('Không tách được chương nào từ folder');
-    if (story && digest === pushed && count === story.originalsTotal) return { kind: 'same', originals: count };
+    // A story in error may be one whose text got lost on the server: it needs this very folder again.
+    if (story && story.status !== 'error' && digest === pushed && count === story.originalsTotal) {
+      return { kind: 'same', originals: count };
+    }
 
     const local = await cut(() => deps.parser().allChapters(files, opts));
     const remote = await orFolderError('Không tải được danh sách chương trên TTC', () => deps.fetchRemote(bookId, account));

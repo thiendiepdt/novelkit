@@ -158,7 +158,7 @@ describe('SyncScanModal', () => {
     it('does not say "0 chương" for a folder that only changed', () => {
       h.rows = [row(6, { kind: 'server-new', digest: 'd6', newCount: 0 })];
       render(<SyncScanModal onClose={vi.fn()} onOpenBook={vi.fn()} />);
-      expect(screen.getByText('Đẩy lên server: folder có thay đổi so với lần đẩy trước')).toBeTruthy();
+      expect(screen.getByText('Đẩy lại folder lên server: folder có thay đổi, hoặc server đang báo lỗi truyện này')).toBeTruthy();
     });
 
     it.each([

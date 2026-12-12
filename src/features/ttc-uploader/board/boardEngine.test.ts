@@ -889,6 +889,27 @@ describe('BoardEngine: alerts', () => {
     expect(world.notify).toHaveBeenCalledTimes(2);
   });
 
+  it('shows none without a key, and does not notify the same incident again when the key is back', async () => {
+    const world = makeWorld();
+    const incident = story(7, { status: 'error', lastError: 'TTC từ chối' });
+    world.server.stories = [incident];
+    const engine = world.start();
+    await engine.refresh();
+    expect(engine.getSnapshot().alerts).toHaveLength(1);
+
+    const key = world.key;
+    world.key = '';
+    engine.keyChanged();
+    expect(engine.getSnapshot()).toMatchObject({ configured: false, alerts: [], stories: [incident] });
+    expect(world.state().alerted).toEqual(['story:107']);
+
+    world.key = key;
+    engine.keyChanged();
+    await settle();
+    expect(engine.getSnapshot().alerts).toMatchObject([{ key: 'story:107', bookId: 7 }]);
+    expect(world.notify).toHaveBeenCalledTimes(1);
+  });
+
   it('does not repeat the error of a story its account was hiding', async () => {
     const world = makeWorld();
     world.server.stories = [story(7, { status: 'error' })];
@@ -1007,6 +1028,25 @@ describe('BoardEngine.check', () => {
     world.server.stories = [story(7, { originalsTotal: 10 })];
     await engine.refresh();
     expect(await engine.check(7, 'u')).toMatchObject({ kind: 'ready', shrink: { from: 10, to: 6 } });
+  });
+
+  it('lets the same folder be pushed again to a story in error: its text may be lost on the server', async () => {
+    const { world, engine } = await withStory();
+    await engine.push(7, await confirmed(engine));
+    world.ttc = posted(folder(6));
+    world.server.stories = [story(7, { originalsTotal: 6, status: 'error', lastError: 'Thiếu nội dung' })];
+    await engine.refresh();
+    expect(await engine.check(7, 'u')).toMatchObject({ kind: 'ready', originals: 6, newCount: 0, overwrite: null, shrink: null });
+    world.push.mockClear();
+    await engine.push(7, await confirmed(engine));
+    expect(world.push).toHaveBeenCalledTimes(1);
+
+    // For no other status: nothing is wrong there.
+    for (const status of ['running', 'paused', 'caught_up'] as const) {
+      world.server.stories = [story(7, { originalsTotal: 6, status })];
+      await engine.refresh();
+      expect(await engine.check(7, 'u')).toEqual({ kind: 'same', originals: 6 });
+    }
   });
 
   it('does not take an unpushed folder for a pushed one because the count is right', async () => {
