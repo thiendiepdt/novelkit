@@ -2,6 +2,7 @@
 
 mod agy;
 mod ai;
+mod board_server;
 mod fsutil;
 mod meotruyen;
 mod net;
@@ -70,6 +71,14 @@ pub fn run() {
             meotruyen::meotruyen_import_open,
             meotruyen::meotruyen_import_send,
             meotruyen::meotruyen_import_finalize,
+            board_server::board_me,
+            board_server::board_overview,
+            board_server::board_sync_account,
+            board_server::board_create_story,
+            board_server::board_update_settings,
+            board_server::board_story_action,
+            board_server::board_remove_story,
+            board_server::board_push,
             // Settings store (replaces the webview localStorage on desktop)
             user_store::user_store_load,
             user_store::user_store_import,

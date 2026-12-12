@@ -39,7 +39,6 @@ impl TtcSession {
     }
 
     /// The named account with its cookie; never hand it to the frontend.
-    #[allow(dead_code)] // Used by the server sync module added in a later task.
     pub(crate) fn account_for(&self, username: &str) -> Result<TtcAccount, String> {
         self.store.lock().unwrap().account_for(Some(username))
     }
