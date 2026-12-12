@@ -6,6 +6,8 @@ export interface PartData {
   content: string;
   text: string;
   wordCount: number;
+  /** 1-based position of the source chapter in the input (every part of one chapter shares it). */
+  chapterIndex: number;
 }
 
 export interface SplitResult {
@@ -116,7 +118,7 @@ export function splitChapter(text: string, maxWords: number, roundUp: boolean = 
   if (content.length === 0) {
     const textPart = chapterName;
     return { 
-      parts: [{ title: chapterName, content: '', text: textPart, wordCount: getWordCount(chapterName) }], 
+      parts: [{ title: chapterName, content: '', text: textPart, wordCount: getWordCount(chapterName), chapterIndex: 1 }], 
       totalWords: getWordCount(chapterName) 
     };
   }
@@ -174,7 +176,8 @@ export function splitChapter(text: string, maxWords: number, roundUp: boolean = 
       title: heading,
       content: contentText,
       text,
-      wordCount: getWordCount(text)
+      wordCount: getWordCount(text),
+      chapterIndex: 1,
     };
   });
 
@@ -243,7 +246,7 @@ export function splitMultipleChapters(
       const text = chapter.heading;
       const wc = getWordCount(text);
       totalWords += wc;
-      allParts.push({ title: chapter.heading, content: '', text, wordCount: wc });
+      allParts.push({ title: chapter.heading, content: '', text, wordCount: wc, chapterIndex: currentChapterIndex });
       continue;
     }
 
@@ -261,7 +264,7 @@ export function splitMultipleChapters(
       // No splitting needed — output as-is
       const contentText = chapter.content.join('\n\n');
       const text = [chapter.heading, contentText].join('\n\n');
-      allParts.push({ title: chapter.heading, content: contentText, text, wordCount: getWordCount(text) });
+      allParts.push({ title: chapter.heading, content: contentText, text, wordCount: getWordCount(text), chapterIndex: currentChapterIndex });
     } else {
       // Split this chapter into parts
       const parts: string[][] = [];
@@ -308,7 +311,7 @@ export function splitMultipleChapters(
         const heading = parts.length > 1 ? `${chapter.heading} (${i + 1}/${parts.length})` : chapter.heading;
         const contentText = parts[i].join('\n\n');
         const text = [heading, contentText].join('\n\n');
-        allParts.push({ title: heading, content: contentText, text, wordCount: getWordCount(text) });
+        allParts.push({ title: heading, content: contentText, text, wordCount: getWordCount(text), chapterIndex: currentChapterIndex });
       }
     }
   }
@@ -367,7 +370,7 @@ export function splitFilesByFirstLine(
     const result = splitChapter(file.text, effectiveMax, roundUp, effectiveMin);
     totalWords += result.totalWords;
     for (const part of result.parts) {
-      allParts.push({ ...part, fileName: file.name });
+      allParts.push({ ...part, chapterIndex: chapterCount, fileName: file.name });
     }
   }
 

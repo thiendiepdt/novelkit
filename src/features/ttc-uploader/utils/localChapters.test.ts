@@ -32,6 +32,16 @@ describe('parseLocalChapters', () => {
     expect(chapters.map(c => c.index)).toEqual([11, 12]);
   });
 
+  it('keeps the parts of one chapter together when two chapters have the same title', () => {
+    const body = (w: string, paragraphs: number) => Array.from({ length: paragraphs }, () => Array(10).fill(w).join(' ')).join('\n\n');
+    const files = [{ name: '1.txt', text: `Chương 1\n\n${body('một', 4)}\n\nChương 1\n\n${body('hai', 6)}` }];
+    const chapters = parseLocalChapters(files, { ...OPTS, enableSplit: true, maxWords: 20, minWords: 0 });
+    expect(chapters.map(c => [c.index, c.title])).toEqual([
+      [1, 'Chương 1 (1/2)'], [2, 'Chương 1 (2/2)'],
+      [3, 'Chương 1 (1/3)'], [4, 'Chương 1 (2/3)'], [5, 'Chương 1 (3/3)'],
+    ]);
+    expect(chapters[1].content.startsWith('một')).toBe(true);
+  });
   it('returns nothing for an empty folder', () => {
     expect(parseLocalChapters([], OPTS)).toEqual([]);
   });

@@ -1,6 +1,7 @@
 import { splitMultipleChapters, splitFilesByFirstLine, type ChapterFile } from '@/features/chapter-splitter/utils/splitter';
 import type { AppSettings } from '@/features/settings/types';
 import type { ParsedChapter } from '../types';
+import { naturalTitleSort } from './originals';
 
 /** The per-book settings that decide how a local folder becomes numbered chapters. */
 export interface LocalParseOptions {
@@ -26,29 +27,6 @@ export function parseOptionsFromSettings(settings: AppSettings): LocalParseOptio
   return { enableSplit, maxWords, minWords, roundUp, splitFromChapter, localSortMode, fileFirstLineTitle, skipChapters };
 }
 
-/**
- * Natural sort comparator for chapter titles.
- * Extracts leading number from "Chương X" pattern for numeric comparison,
- * falls back to locale string comparison for non-numeric titles.
- */
-function naturalTitleSort(a: ParsedChapter, b: ParsedChapter): number {
-  const numRegex = /chương\s+(\d+)/i;
-  const matchA = a.title.match(numRegex);
-  const matchB = b.title.match(numRegex);
-  if (matchA && matchB) {
-    const numA = parseInt(matchA[1], 10);
-    const numB = parseInt(matchB[1], 10);
-    if (numA !== numB) return numA - numB;
-    // Same chapter number — compare full title numerically so part suffixes
-    // like "(2/12)" sort before "(10/12)" instead of lexicographically.
-    return a.title.localeCompare(b.title, 'vi', { numeric: true });
-  }
-  // Chapters with numbers come first
-  if (matchA) return -1;
-  if (matchB) return 1;
-  return a.title.localeCompare(b.title, 'vi', { numeric: true });
-}
-
 /** Turn the .txt files of a folder into chapters numbered as they will be on TTC. */
 export function parseLocalChapters(files: ChapterFile[], opts: LocalParseOptions): ParsedChapter[] {
   if (files.length === 0) return [];
@@ -58,9 +36,12 @@ export function parseLocalChapters(files: ChapterFile[], opts: LocalParseOptions
   const actualMinWords = opts.enableSplit ? opts.minWords : 0;
 
   let parsedChapters: ParsedChapter[];
+  // Source chapter of each entry of parsedChapters (parts of one chapter share it).
+  let sourceChapters: number[];
   if (opts.localSortMode === 'file' && opts.fileFirstLineTitle) {
     // Each file is one chapter; its first non-empty line is the title.
     const result = splitFilesByFirstLine(files, actualMaxWords, opts.roundUp, actualMinWords, opts.splitFromChapter);
+    sourceChapters = result.parts.map(part => part.chapterIndex);
     parsedChapters = result.parts.map((part, index) => ({
       index: index + 1 + skip,
       title: part.title,
@@ -73,6 +54,7 @@ export function parseLocalChapters(files: ChapterFile[], opts: LocalParseOptions
     // splitMultipleChapters handles duplicate title removal internally.
     const rawFolderText = files.map(f => f.text).join('\n\n');
     const result = splitMultipleChapters(rawFolderText, actualMaxWords, opts.roundUp, actualMinWords, opts.splitFromChapter);
+    sourceChapters = result.parts.map(part => part.chapterIndex);
     parsedChapters = result.parts.map((part, index) => ({
       index: index + 1 + skip,
       title: part.title || `Chương ${index + 1 + skip}`,
@@ -82,13 +64,24 @@ export function parseLocalChapters(files: ChapterFile[], opts: LocalParseOptions
     }));
   }
 
-  // Sort by chapter title (natural sort) if mode is 'name'
+  // In 'name' mode sort WHOLE chapters by title (like the server does), never the parts of a split
+  // chapter one by one: two chapters with the same title would interleave their parts.
   if (opts.localSortMode === 'name') {
-    parsedChapters.sort(naturalTitleSort);
-    // Re-index after sorting
-    parsedChapters = parsedChapters.map((ch, i) => ({ ...ch, index: i + 1 + skip }));
+    const groups = new Map<number, ParsedChapter[]>();
+    parsedChapters.forEach((ch, i) => {
+      const group = groups.get(sourceChapters[i]);
+      if (group) group.push(ch);
+      else groups.set(sourceChapters[i], [ch]);
+    });
+    const sorted = [...groups.values()]
+      .map(parts => ({
+        // A split chapter's parts are titled "<title> (i/n)"; the chapter itself is "<title>".
+        title: parts.length > 1 ? parts[0].title.slice(0, -` (1/${parts.length})`.length) : parts[0].title,
+        parts,
+      }))
+      .sort(naturalTitleSort);
+    parsedChapters = sorted.flatMap(g => g.parts).map((ch, i) => ({ ...ch, index: i + 1 + skip }));
   }
-
   return parsedChapters;
 }
 
