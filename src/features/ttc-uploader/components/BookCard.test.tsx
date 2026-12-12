@@ -39,14 +39,4 @@ describe('BookCard: a story on the server', () => {
     show({ boardStory: onServer({ accountStatus: 'needs_login' }) });
     expect(badges()).toEqual(['Qua server', 'Cần đăng nhập lại']);
   });
-
-  it('does not show the drip badge for it', () => {
-    show({ boardStory: onServer(), dripStatus: 'running' });
-    expect(badges()).toEqual(['Qua server']);
-  });
-
-  it('keeps the drip badge for a story without one', () => {
-    show({ dripStatus: 'running' });
-    expect(badges()).toEqual(['Nổi bảng']);
-  });
 });

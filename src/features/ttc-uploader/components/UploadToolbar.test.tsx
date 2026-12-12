@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { UploadToolbar } from './UploadToolbar';
 import type { ParsedChapter } from '../types';
 
@@ -54,7 +54,7 @@ function renderToolbar(patch: Partial<Props> = {}) {
     uploadMode: 'now',
     onUploadModeChange: vi.fn(),
     uploadModeLock: null,
-    modeControls: <p>điều khiển riêng</p>,
+    serverControls: <p>điều khiển riêng</p>,
     ...patch,
   };
   render(<UploadToolbar {...props} />);
@@ -81,11 +81,6 @@ describe('UploadToolbar', () => {
     expect(props.onUpload).toHaveBeenCalledTimes(1);
   });
 
-  it('drips from this machine: its own controls, and the delay it uses', () => {
-    renderToolbar({ uploadMode: 'drip' });
-    expect(shown()).toEqual({ modes: true, sync: false, range: false, delay: true, split: true, vip: true, upload: false, controls: true });
-  });
-
   it('goes through the server: only the settings the server has', () => {
     renderToolbar({ uploadMode: 'server' });
     expect(shown()).toEqual({ modes: true, sync: false, range: false, delay: false, split: true, vip: true, upload: false, controls: true });
@@ -93,7 +88,6 @@ describe('UploadToolbar', () => {
 
   it.each<[Props['uploadMode'], boolean]>([
     ['now', false],
-    ['drip', false],
     // Opened on another machine, without a folder: its state and its buttons must still be there.
     ['server', true],
   ])('without chapters, in mode %s: controls %s', (uploadMode, controls) => {
@@ -101,8 +95,12 @@ describe('UploadToolbar', () => {
     expect(shown()).toMatchObject({ modes: controls, upload: false, controls });
   });
 
-  it('offers the three ways, and locks the others with the reason', async () => {
+  it('offers the two ways, each with what it does', async () => {
     const props = renderToolbar({ uploadMode: 'now' });
+    expect(within(screen.getByRole('group', { name: 'Cách đăng' })).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'Đăng ngay',
+      'Nổi bảng qua server',
+    ]);
     fireEvent.click(screen.getByRole('button', { name: 'Nổi bảng qua server' }));
     expect(props.onUploadModeChange).toHaveBeenCalledWith('server');
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Nổi bảng qua server' }).parentElement!);
@@ -114,16 +112,12 @@ describe('UploadToolbar', () => {
   it('cannot leave the server while the story is locked', async () => {
     renderToolbar({ uploadMode: 'server', uploadModeLock: 'đang ở trên server' });
     const disabled = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
-    expect(['Đăng ngay', 'Nổi trên bảng cập nhật', 'Nổi bảng qua server'].map(disabled)).toEqual([true, true, false]);
+    expect(['Đăng ngay', 'Nổi bảng qua server'].map(disabled)).toEqual([true, false]);
     expect(screen.getByRole('button', { name: 'Nổi bảng qua server' }).getAttribute('aria-pressed')).toBe('true');
-    // The reason is tied to the buttons it disables, and to no other.
+    // The reason is tied to the button it disables, and to no other.
     const reason = (name: string) =>
       document.getElementById(screen.getByRole('button', { name }).getAttribute('aria-describedby') ?? '')?.textContent;
-    expect(['Đăng ngay', 'Nổi trên bảng cập nhật', 'Nổi bảng qua server'].map(reason)).toEqual([
-      'đang ở trên server',
-      'đang ở trên server',
-      undefined,
-    ]);
+    expect(['Đăng ngay', 'Nổi bảng qua server'].map(reason)).toEqual(['đang ở trên server', undefined]);
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'Đăng ngay' }).parentElement!);
     expect((await screen.findByRole('tooltip')).textContent).toBe('đang ở trên server');
   });
@@ -139,7 +133,6 @@ describe('UploadToolbar on a laptop screen', () => {
 
   it.each<[Props['uploadMode'], boolean, boolean]>([
     ['now', true, false],
-    ['drip', true, true],
     ['server', false, true],
   ])('collapses its settings into one line, mode %s: delay %s, controls %s', (uploadMode, delay, controls) => {
     renderToolbar({ uploadMode });

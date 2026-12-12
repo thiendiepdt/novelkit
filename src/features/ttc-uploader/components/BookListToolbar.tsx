@@ -1,4 +1,4 @@
-import { Cat, Hourglass, Plus, ScanSearch, TrendingUp } from 'lucide-react';
+import { Cat, Hourglass, Plus, ScanSearch } from 'lucide-react';
 import { STATUS_OPTIONS } from '../constants';
 import type { BookStatus } from '../constants';
 
@@ -100,10 +100,6 @@ interface BookListActionsProps {
   onMeoResync: () => void;
   /** Stories of this account imported to Mèo Truyện before. */
   meoSynced: number;
-  onOpenDrip: () => void;
-  /** Drip plans running / in total, for the button badge. */
-  dripRunning: number;
-  dripTotal: number;
 }
 
 /** The book list actions, on the page title row: right-aligned, also when they wrap. */
@@ -113,9 +109,6 @@ export function BookListActions({
   onScanSync,
   onMeoResync,
   meoSynced,
-  onOpenDrip,
-  dripRunning,
-  dripTotal,
 }: BookListActionsProps) {
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
@@ -129,18 +122,6 @@ export function BookListActions({
           <span className="px-1.5 rounded-full text-[10px] font-bold bg-purple/20 text-purple">{meoSynced}</span>
         </button>
       )}
-      <button
-        onClick={onOpenDrip}
-        title="Truyện đang nổi trên bảng cập nhật: đăng nhỏ giọt từng chương, luân phiên giữa các truyện"
-        className="text-xs font-medium text-gold border border-gold/40 hover:bg-gold/10 transition-colors cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap"
-      >
-        <TrendingUp size={14} /> Nổi bảng
-        {dripTotal > 0 && (
-          <span className={`px-1.5 rounded-full text-[10px] font-bold ${dripRunning > 0 ? 'bg-jade/20 text-jade' : 'bg-bg-hover text-text-dim'}`}>
-            {dripRunning}/{dripTotal}
-          </span>
-        )}
-      </button>
       <button
         onClick={onScanSync}
         title="Quét truyện có chương mới trong folder hoặc chương khác với TTC, rồi upload hàng loạt"

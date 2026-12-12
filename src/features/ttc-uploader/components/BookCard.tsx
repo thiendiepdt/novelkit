@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react';
-import { Cat, Check, Clock, CloudUpload, ListOrdered, Pencil, Trash2, TrendingUp } from 'lucide-react';
+import { Cat, Check, Clock, CloudUpload, ListOrdered, Pencil, Trash2 } from 'lucide-react';
 import { boardStatus } from '../board/format';
 import type { StoryView } from '../board/types';
 import { isPendingApproval } from '../types';
 import type { TtcStory } from '../types';
-import type { DripStatus } from '../drip/dripEngine';
 import { isFemaleStory } from '../meotruyen/buildImport';
 import type { MeoLink } from '../meotruyen/types';
 import ProxiedImage from './ProxiedImage';
@@ -17,8 +16,6 @@ interface BookCardProps {
   onResync: (book: TtcStory) => void;
   /** Offered only for stories still waiting for approval. */
   onDelete: (book: TtcStory) => void;
-  /** Status of the story's "Nổi bảng" plan, if it has one. */
-  dripStatus?: DripStatus;
   /** The story as the update-board server has it, if it publishes it. */
   boardStory?: StoryView;
   /** A line under the details, e.g. how the folder differs from TTC. */
@@ -36,7 +33,7 @@ const ACTION_CLASS =
 /**
  * Compact book card showing poster, metadata, and action buttons.
  */
-export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, boardStory, note, onMeoTruyen, meoLink }: BookCardProps) {
+export function BookCard({ book, onEdit, onResync, onDelete, boardStory, note, onMeoTruyen, meoLink }: BookCardProps) {
   const pending = isPendingApproval(book);
   const board = boardStory && boardStatus(boardStory);
   /** A story the server is posting needs no status next to "Qua server". */
@@ -78,20 +75,6 @@ export function BookCard({ book, onEdit, onResync, onDelete, dripStatus, boardSt
                   </span>
                 )}
               </>
-            )}
-            {dripStatus && !board && (
-              <span
-                title={dripStatus === 'running' ? 'Đang đăng nhỏ giọt để nổi trên bảng cập nhật' : 'Chế độ nổi bảng đang dừng'}
-                className={`flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${
-                  dripStatus === 'running'
-                    ? 'border-jade/40 bg-jade/10 text-jade'
-                    : dripStatus === 'error'
-                      ? 'border-crimson/40 bg-crimson/10 text-crimson'
-                      : 'border-border-main bg-bg-hover text-text-secondary'
-                }`}
-              >
-                <TrendingUp size={11} /> {dripStatus === 'running' ? 'Nổi bảng' : 'Nổi bảng · dừng'}
-              </span>
             )}
           </div>
           {/* Details and the latest chapter share a line (two lines per card): the latest chapter

@@ -186,19 +186,15 @@ Components:
   EditBookModal, CreateBookModal, DeleteBookModal, CoverCropperModal, ProxiedImage, Segmented, TitleCaseInput,
   AbandonCheckModal ("Check vô hố": reup chương 1 of ongoing stories, via useAbandonCheck)
   SyncScanModal ("Quét chương mới": stories whose folder is ahead of TTC, via useSyncScan)
-  DripBookControls + DripModal ("Nổi trên bảng cập nhật": drip upload, see drip/ below)
+  EndedDripNotice (stories of "Nổi trên bảng cập nhật", the drip from this machine removed after 1.8, until dismissed)
   BoardBookControls + BoardAlerts ("Nổi bảng qua server": the story's toolbar, the banner of the list; see board/ below)
   MeoTruyenModal ("Mèo Truyện": female stories to meotruyen.com, see meotruyen/ below)
   MeoResyncModal ("Sync Mèo Truyện": tick stories imported before and send them again in one go, via useMeoResync)
 
-Drip upload (drip/): DripProvider (App, desktop) → DripEngine, one scheduler for the plans of
-every account, saved as nk_ttc_drip. Each turn decides from the folder and TTC (steps.ts:
-resync / initial batch / one chapter / caught up) and uploads through the upload queue
-(silent jobs + waitForJob). A story is published in one way only: normally, by drip, or by the server.
-
-Update-board server (board/): BoardProvider (App, desktop, outside DripProvider) → BoardEngine, a store
+Update-board server (board/): BoardProvider (App, desktop) → BoardEngine, a store
 for useSyncExternalStore saved as nk_ttc_board. The server (ttc.vn-converter.org, repo ttc-uploader)
-holds a story's original chapters, settings and TTC login and posts it to TTC every 12 hours. The
+holds a story's original chapters, settings and TTC login and posts it to TTC every 12 hours. A story
+is published in one way only: from here, or by the server. The
 engine keeps its lists (refreshed every 10 min, every minute while the page of a story it has is open),
 gives it the newer TTC cookies (cookieSync.ts), raises alerts, and runs the commands: check → launch /
 push (folderCheck.ts), saveSettings, pause, resume, remove. The desktop needs an API key issued by the server's owner (Settings → Server nổi bảng).
@@ -412,7 +408,7 @@ Use `usePersistentState` (or `storeGet` / `storeSet` from `shared/utils/persiste
 The server's copy of a published story is the real one. Rules that are easy to break:
 - **Settings go up only on "Lưu lên server"** (`engine.saveSettings`). A listed story's per-book settings mirror the server's (`mirrorPatch`); a toolbar edit stays local ("Chưa lưu"), so a global setting change or a push never re-cuts what is on TTC. Any change of a split field (`SPLIT_FIELDS`) always asks first: `originalsOnTtc` is as old as the last refresh, while the server posts.
 - **The lists change only through `BoardEngine.setLists`**: the stored `StoryView` is the base that tells an unsaved edit from an old value. A story leaving them writes the server's last values over unsaved edits, so a normal upload cuts like the chapters on TTC.
-- **A lock is `engine.lockReason(bookId) !== null`, never "the story is in the list"**: it also covers a launch in progress and "may be on the server" (a create with no clear refusal, until a refresh succeeds). Every place that posts to TTC asks it (upload toolbar, drip at the start of an evaluation and before `enqueue`, "Quét chương mới", "Check vô hố").
+- **A lock is `engine.lockReason(bookId) !== null`, never "the story is in the list"**: it also covers a launch in progress and "may be on the server" (a create with no clear refusal, until a refresh succeeds). Every place that posts to TTC asks it (upload toolbar, "Quét chương mới", "Check vô hố").
 - **`check` → `launch` / `push` carry a `digest`** (folder + the six split settings compared with + the server's `originalsTotal`); the engine rebuilds it and refuses with `check_again` when it differs. Never push without it.
 - The cookie never reaches the webview (`board_sync_account` takes a username); the API key goes only in an `Authorization` header to the fixed origin; `NOVELKIT_BOARD_ORIGIN` counts in debug builds only.
 - Whole chapters are sorted, not their parts (`parseLocalChapters`, name mode), and an HTML reply to an upload batch, even HTTP 200, is a failure (`read_batch_reply`): never count an unclear reply as posted.

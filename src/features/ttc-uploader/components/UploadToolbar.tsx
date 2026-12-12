@@ -11,20 +11,11 @@ import { useMediaQuery } from '@/shared/hooks/useMediaQuery';
 /** Window height (px) up to which the toolbar offers to collapse its settings into one line. */
 const TOOLBAR_COLLAPSE_MAX_HEIGHT = 900;
 
-/**
- * How the open story is published: all at once now, or bit by bit to stay on TTC's update board,
- * from this machine (`drip`) or by the update-board server.
- */
-export type UploadMode = 'now' | 'drip' | 'server';
+/** How the open story is published: all at once now, or bit by bit by the update-board server. */
+export type UploadMode = 'now' | 'server';
 
 const UPLOAD_MODE_OPTIONS: { value: UploadMode; label: string; shortLabel: string; tooltip: string }[] = [
   { value: 'now', label: 'Đăng ngay', shortLabel: 'Đăng ngay', tooltip: 'Đăng các chương đã chọn ngay một lượt' },
-  {
-    value: 'drip',
-    label: 'Nổi trên bảng cập nhật',
-    shortLabel: 'Nổi bảng',
-    tooltip: 'Đăng một đợt đầu, rồi cứ vài phút đăng 1 chương, luân phiên giữa các truyện để truyện luôn nằm trên bảng chương mới',
-  },
   {
     value: 'server',
     label: 'Nổi bảng qua server',
@@ -160,10 +151,10 @@ interface UploadToolbarProps {
   onRemoveJob: () => void;
   uploadMode: UploadMode;
   onUploadModeChange: (mode: UploadMode) => void;
-  /** Why the other modes cannot be chosen right now (only one is active per story), or null. */
+  /** Why the other mode cannot be chosen right now (only one is active per story), or null. */
   uploadModeLock: string | null;
-  /** Controls of the mode, shown in place of the upload button; not used in mode `now`. */
-  modeControls: ReactNode;
+  /** Shown in place of the upload button in mode `server`. */
+  serverControls: ReactNode;
 }
 
 /**
@@ -214,10 +205,9 @@ export function UploadToolbar({
   uploadMode,
   onUploadModeChange,
   uploadModeLock,
-  modeControls,
+  serverControls,
 }: UploadToolbarProps) {
-  /** The mode has its own controls, and decides by itself which chapters go up. */
-  const managed = uploadMode !== 'now';
+  /** The server has its own controls, and decides by itself which chapters go up. */
   const server = uploadMode === 'server';
   const lockId = useId();
 
@@ -418,7 +408,7 @@ export function UploadToolbar({
       {(chapters.length > 0 || server) && (
         <div className={collapsed ? 'contents' : 'basis-full flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-border-main/50'}>
           {collapsed && <div className="h-5 w-px bg-border-main"></div>}
-          {/* Upload mode: only one of them is active for a story */}
+          {/* Upload mode: only one of the two is active for a story */}
           <div className="flex items-center gap-2">
             <label className="text-[11px] text-text-dim">Cách đăng:</label>
             <div className="flex gap-0.5" role="group" aria-label="Cách đăng">
@@ -455,7 +445,7 @@ export function UploadToolbar({
           <div className="h-5 w-px bg-border-main"></div>
 
           {/* Sync Mode */}
-          {!managed && (
+          {!server && (
           <div className="flex items-center gap-2">
             <label className="text-[11px] text-text-dim">Chế độ:</label>
             <div className="flex gap-0.5">
@@ -479,7 +469,7 @@ export function UploadToolbar({
           )}
 
           {/* Range inputs (conditional) */}
-          {!managed && syncMode === 'range' && (
+          {!server && syncMode === 'range' && (
             <div className="flex items-center gap-1.5">
               <label className="text-[11px] text-text-dim">Từ:</label>
               <Tooltip content="Chương bắt đầu của khoảng cần upload" side="bottom">
@@ -504,7 +494,7 @@ export function UploadToolbar({
             </div>
           )}
 
-          {!managed && !collapsed && <div className="h-5 w-px bg-border-main"></div>}
+          {!server && !collapsed && <div className="h-5 w-px bg-border-main"></div>}
 
           {/* Collapsed: one line naming the hidden settings. Cut short as far as it takes for all to stay
               on one line at 1366px: the tooltip of the toggle has the whole of it. */}
@@ -595,14 +585,14 @@ export function UploadToolbar({
           </>
           )}
 
-          {/* Collapsed: the toggle ends the single line (before the row of the mode's own controls, if any) */}
-          {collapsed && managed && collapseToggle}
+          {/* Collapsed: the toggle ends the single line (before the row of the server's controls) */}
+          {collapsed && server && collapseToggle}
 
-          {/* The controls of the mode replace the upload button */}
-          {managed && <div className="basis-full pt-2 border-t border-border-main/50">{modeControls}</div>}
+          {/* The controls of the server replace the upload button */}
+          {server && <div className="basis-full pt-2 border-t border-border-main/50">{serverControls}</div>}
 
           {/* Upload Button / Progress */}
-          {!managed && (
+          {!server && (
           <div className={`ml-auto flex items-center ${collapsed ? 'min-w-[120px]' : 'min-w-[140px]'}`}>
             {progress.status === 'idle' ? (
               <button
@@ -661,7 +651,7 @@ export function UploadToolbar({
             )}
           </div>
           )}
-          {collapsed && !managed && collapseToggle}
+          {collapsed && !server && collapseToggle}
         </div>
       )}
     </div>

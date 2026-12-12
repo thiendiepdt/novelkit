@@ -35,7 +35,7 @@ export interface FolderDeps {
   settingsFor(bookId: number): AppSettings;
 }
 
-/** Why a folder cannot be used, in the words of "Quét chương mới" and the drip. */
+/** Why a folder cannot be used, in the words of "Quét chương mới". */
 class FolderError extends Error {}
 
 async function orFolderError<T>(what: string, work: () => Promise<T>): Promise<T> {

@@ -8,8 +8,6 @@ import { BoardContext } from '../board/boardContextDefs';
 import type { BoardEngine, BoardSnapshot } from '../board/boardEngine';
 import type { FolderCheck } from '../board/folderCheck';
 import { BoardApiError, type StorySettings, type StoryView } from '../board/types';
-import { DripContext } from '../drip/dripContextDefs';
-import type { DripPlan, DripSnapshot } from '../drip/dripEngine';
 import type { TtcStory } from '../types';
 import { BoardBookControls } from './BoardBookControls';
 
@@ -99,12 +97,11 @@ interface World {
   /** A lock without a story in the list. */
   lock?: string | null;
   snapshot?: Partial<BoardSnapshot>;
-  plans?: Pick<DripPlan, 'bookId'>[];
   account?: string;
   uploadBusy?: boolean;
 }
 
-function open({ story: listed, lock = null, snapshot: patch, plans = [], account = 'me', uploadBusy = false }: World = {}) {
+function open({ story: listed, lock = null, snapshot: patch, account = 'me', uploadBusy = false }: World = {}) {
   const now = {
     lock,
     snapshot: {
@@ -155,12 +152,10 @@ function open({ story: listed, lock = null, snapshot: patch, plans = [], account
     return (
       <SettingsProvider>
         <SettingsModalProvider>
-          <DripContext.Provider value={{ engine: null, snapshot: { plans } as unknown as DripSnapshot }}>
-            <BoardContext.Provider value={{ engine, snapshot }}>
-              <Probe />
-              <BoardBookControls book={BOOK} account={account} uploadBusy={uploadBusy} />
-            </BoardContext.Provider>
-          </DripContext.Provider>
+          <BoardContext.Provider value={{ engine, snapshot }}>
+            <Probe />
+            <BoardBookControls book={BOOK} account={account} uploadBusy={uploadBusy} />
+          </BoardContext.Provider>
         </SettingsModalProvider>
       </SettingsProvider>
     );
@@ -288,18 +283,12 @@ describe('BoardBookControls: a story that is not on the server', () => {
 
   it.each<[string, World, RegExp]>([
     ['an upload waits or runs', { uploadBusy: true }, /đang có tiến trình upload/],
-    ['it has a drip plan', { plans: [{ bookId: 7 }] }, /đang nổi bảng từ máy này/],
     ['the account has no username yet', { account: '' }, /đăng nhập lại TTC/],
   ])('cannot be launched while %s', async (_name, world, why) => {
     open(world);
     expect(button('Đưa lên server').disabled).toBe(true);
     expect(await tooltip('Đưa lên server')).toMatch(why);
     expect(reason('Đưa lên server')).toMatch(why);
-  });
-
-  it('is not held back by the drip plan of another story', () => {
-    open({ plans: [{ bookId: 8 }] });
-    expect(button('Đưa lên server').disabled).toBe(false);
   });
 
   it('cannot be pressed twice: neither while it checks nor while it launches', async () => {

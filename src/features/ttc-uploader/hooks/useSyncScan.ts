@@ -10,7 +10,6 @@ import { applyChapterPrices, parseOptionsFromSettings } from '../utils/localChap
 import { createChapterParser, type ChapterParser } from '../utils/chapterParser';
 import { compareChapters, planSync } from '../utils/syncCompare';
 import { fetchAllBooks, fetchAllChapters } from '../utils/ttcLists';
-import { useDrip } from '../drip';
 import { useBoard } from '../board';
 import { describeBoardError } from '../board/client';
 import type { FolderCheck } from '../board/folderCheck';
@@ -96,13 +95,7 @@ export function syncJobTitle(row: SyncRow): string {
 export function useSyncScan(account?: string | null) {
   const { getSettingsForBook, bookSettings } = useSettingsContext();
   const { addJob } = useUploadQueueContext();
-  const { snapshot: drip } = useDrip();
   const { engine, snapshot: board } = useBoard();
-  // Stories dripping to stay on the update board: uploading their new chapters at once would end that.
-  const dripRef = useRef(drip);
-  useEffect(() => {
-    dripRef.current = drip;
-  }, [drip]);
 
   const [rows, setRows] = useState<SyncRow[]>([]);
   const [loadingBooks, setLoadingBooks] = useState(false);
@@ -163,7 +156,7 @@ export function useSyncScan(account?: string | null) {
 
   const scanBook = useCallback(async (book: TtcStory): Promise<SyncRowState> => {
     if (engine) {
-      // Before everything: a story the server publishes is never given to TTC, dripping or not.
+      // Before everything: a story the server publishes is never given to TTC.
       if (engine.storyOf(book.id)) {
         // A story that is being pushed is told as such, whatever the refresh said.
         if (engine.getSnapshot().busyBooks.includes(book.id)) return { kind: 'server-busy' };
@@ -172,9 +165,6 @@ export function useSyncScan(account?: string | null) {
       }
       const lock = engine.lockReason(book.id);
       if (lock !== null) return { kind: 'invalid', reason: lock };
-    }
-    if (dripRef.current?.plans.some(p => p.bookId === book.id)) {
-      return { kind: 'invalid', reason: 'Đang nổi trên bảng cập nhật: chương mới được đăng nhỏ giọt, không đăng một lượt' };
     }
     const folderPath = folderOf(book.id);
     let files: ChapterFile[];

@@ -14,7 +14,7 @@ import { SettingsModalProvider } from '@/features/settings/context/SettingsModal
 import { SettingsOverlay } from '@/features/settings/SettingsPage';
 import { RevenueProvider } from '@/features/ttc-uploader/revenue';
 import { BoardProvider } from '@/features/ttc-uploader/board';
-import { DripProvider } from '@/features/ttc-uploader/drip';
+import { EndedDripReminder } from '@/features/ttc-uploader/components/EndedDripNotice';
 
 function App() {
   // ─── Auto-update check (desktop only) ──────────────────
@@ -63,7 +63,7 @@ function App() {
             <DownloadQueueProvider>
               <RevenueProvider>
               <BoardProvider>
-              <DripProvider>
+              <EndedDripReminder />
               <BrowserRouter>
                 <ScrollToTop />
                 <div className="flex flex-col h-screen overflow-hidden bg-bg-main">
@@ -78,7 +78,6 @@ function App() {
                   <SettingsOverlay />
                 </div>
               </BrowserRouter>
-              </DripProvider>
               </BoardProvider>
               </RevenueProvider>
             </DownloadQueueProvider>

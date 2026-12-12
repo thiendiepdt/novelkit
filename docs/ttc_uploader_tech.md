@@ -420,40 +420,12 @@ revenue/
 - **Account switch.** `RevenueProvider` keeps one `RevenueEngine` per active account (`useActiveTtcAccount`, driven by `ttc://accounts-changed`); `stop` drops a running walk before it writes. `ttc_fetch_purchases` takes the account explicitly.
 - Read only: the walk never marks notifications read or deletes them. Turning off "mua chương" notifications on TTC, or deleting them, removes the data the ledger is built from.
 
-## Drip Upload ("Nổi trên bảng cập nhật")
-
-TTC lists the stories that just got a chapter on its update board. Uploading 300 chapters at once puts a story there once; dripping them keeps it there. Per story, the sync page offers "Cách đăng": **Đăng ngay** (the normal upload) or **Nổi trên bảng cập nhật**. Only one is active: a story with a drip plan has no upload button, and drip cannot start while a normal upload of the story is queued or running. A third way, "Nổi bảng qua server", excludes both (see "Update-Board Server"): a story the server publishes or may publish cannot be dripped, and a plan whose story gets locked stops with "Truyện đang được đăng qua server nổi bảng" (`DripDeps.onServer`, asked at the start of an evaluation and again right before the upload is queued).
-
-```
-DripProvider (App, desktop) → DripEngine (drip/dripEngine.ts), saved in the user data store (nk_ttc_drip)
-  at most every TICK_MS (15s), earlier when a turn or a waiting plan is due; if the upload queue is idle:
-    1. plans with `priority` (just started/resumed, or after a bulk step): evaluated right away
-    2. if `intervalMinutes` passed since the last upload: running plans, posted longest ago first
-  evaluate one plan: folder (worker parse, book settings) + full TTC list (its own account)
-    → decideDripStep (drip/steps.ts):
-       resync    chapter on TTC differs → overwrite first difference … last chapter on TTC
-       initial   TTC has fewer than `initialBatch` → upload up to it in one job
-       drip      the next chapter after the last one on TTC, alone
-       caught-up nothing new → skip without using the turn, look again in 30 min
-  upload → addJob(…, { silent: true }) → waitForJob → removeJob when done
-```
-
-- **TTC is the state.** Nothing like "uploaded up to N" is stored: every turn compares the folder with TTC's list (`compareChapters`, the same verdict as "So sánh & Upload"). An app restart, an interrupted initial batch or an edited chapter 101 of 200 all continue correctly: resync 101–200, then drip 201.
-- **One interval for all stories, rotated.** Every `intervalMinutes` (default 5, from 0.5 = 30 seconds up to 1440, in tenths of a minute) one chapter of one story goes up; the story posted longest ago goes first, so as many stories as possible stay on the board. Bulk steps (resync, initial batch) do not wait for the interval. The interval is edited in the "Nổi bảng" modal and in the drip controls of the sync page (`DripIntervalInput`, same value); a change applies at once (the next turn is `lastTurnAt + interval`, and the scheduler looks again right away).
-- **Progress.** Each look stores the last chapter on TTC (`ttcChapters`) and in the folder (`localChapters`). The modal adds them up over all plans and estimates the time left as (chapters left to drip) × interval, since all stories share one chapter per interval; the initial batches are not counted, they go up at once. The last 100 uploads, failures included, are kept in `history` (tab "Lịch sử đăng").
-- **Rate limits and the queue.** Drip jobs go through the upload queue, so they never run next to another upload; the engine waits while the queue has anything pending or running. Within a job the Rust 429 / "chờ Ns" handling applies as for any upload.
-- **Accounts.** A plan names its account; the chapter list and the upload use that account's session, so plans of several accounts run side by side whatever account is active.
-- **Failures.** No folder / unreadable folder / nothing parsed: the plan stops (`error`) and a notification says why. TTC unreachable or a failed upload: retried after 5 minutes; after 3 failures in a row the plan stops. Pausing or removing a plan cancels its running upload, which does not count as a failure.
-- **Other bulk tools.** "Quét chương mới" leaves drip stories alone (it would upload their new chapters at once). "Check vô hố" may still reup chapter 1 of them.
-- Upload queue: `addJob(options, title, { silent })` (no desktop notification per drip post) and `waitForJob(id)` (resolves when the job is done, failed, cancelled or removed while pending).
-- **Limitation:** it runs only while NovelKit is open.
-
 ## Update-Board Server ("Nổi bảng qua server")
 
-A third way to publish a story, next to "Đăng ngay" and the drip above. NovelKit hands the story to the server `https://ttc.vn-converter.org` (repo `ttc-uploader`, a Cloudflare Worker): its original chapters (not split by word count), its settings and the TTC login. The server cuts the chapters with those settings and posts them to TTC every 12 hours, NovelKit closed or not; TTC stays the state (a chapter on TTC that differs from the server's is overwritten by it). It needs an API key issued by the server's owner: Settings → "Server nổi bảng" (`AppSettings.boardServer.apiKey`, global only, plain text in `user_data.json`; "Kiểm tra key" calls `board_me`).
+TTC lists the stories that just got a chapter on its update board. Uploading 300 chapters at once puts a story there once; posting them bit by bit keeps it there. Per story, the sync page offers "Cách đăng": **Đăng ngay** (the normal upload) or **Nổi bảng qua server**; only one is active. For the second, NovelKit hands the story to the server `https://ttc.vn-converter.org` (repo `ttc-uploader`, a Cloudflare Worker): its original chapters (not split by word count), its settings and the TTC login. The server cuts the chapters with those settings and posts them to TTC every 12 hours, NovelKit closed or not; TTC stays the state (a chapter on TTC that differs from the server's is overwritten by it). It needs an API key issued by the server's owner: Settings → "Server nổi bảng" (`AppSettings.boardServer.apiKey`, global only, plain text in `user_data.json`; "Kiểm tra key" calls `board_me`).
 
 ```
-src/features/ttc-uploader/board/        BoardProvider (App, desktop) sits outside DripProvider, which asks it for the locks
+src/features/ttc-uploader/board/        BoardProvider (App, desktop)
 ├── boardEngine.ts    BoardEngine: lists, locks, commands, alerts. A store for useSyncExternalStore, saved as nk_ttc_board
 ├── cookieSync.ts     which TTC cookies go to the server
 ├── boardState.ts     the 10 shared settings, mirrorPatch / diffSettings, alertsOf, the saved state
@@ -537,15 +509,18 @@ A story is locked when `engine.lockReason(bookId) !== null`. It is the lock, not
 
 | Who asks | Effect |
 |----------|--------|
-| `TtcUploaderPage` | the story opens in mode "Nổi bảng qua server" (`uploadMode = 'server'`), the other two modes are disabled with the lock text, and the toolbar has no upload button |
-| `BoardBookControls` | the reverse: a launch is refused while a normal upload of the story is queued or running, or a drip plan exists; a listed story's push is refused while its settings have unsaved edits |
-| `DripEngine` (`onServer`) | asked at the start of `evaluate` and again right before `enqueue` (the lists may change while the folder and TTC are read); the plan stops with an error |
+| `TtcUploaderPage` | the story opens in mode "Nổi bảng qua server" (`uploadMode = 'server'`), the other mode is disabled with the lock text, and the toolbar has no upload button |
+| `BoardBookControls` | the reverse: a launch is refused while a normal upload of the story is queued or running; a listed story's push is refused while its settings have unsaved edits |
 | `useSyncScan` | a listed story is compared with the server and pushed to it (rows `server-new`, `server-changed`, `server-busy`); a lock without the story listed is `invalid` with the lock text; `enqueue` asks again and skips (`locked`) a story the server took since the scan |
 | `useAbandonCheck` | a listed story that is `running` is left alone; a paused, caught up or failed one is checked as usual; a lock without the story listed is left alone with its text |
 
 Known gap: a normal upload already queued or running when a refresh finds the story on the server is not stopped (it needs a second machine to happen); the queue in the header still shows and cancels it.
 
 Pausing or removing a story also stops a run of the server that is posting it: the server asks before each batch (up to 100 chapters) whether the story is still there and running. A batch already on its way to TTC may still land after the story is unlocked here.
+
+### What came before: the drip from this machine
+
+Versions 1.5 to 1.8 had "Nổi trên bảng cập nhật": a scheduler in the app posted one chapter of one story every few minutes, only while NovelKit was open and without an API key. The server replaced it. Its plans stay in the user data store (`nk_ttc_drip`) and nothing runs them: `EndedDripNotice` lists them above the book list (how far each got, "Mở truyện", "Đã qua server" for a locked one) and `EndedDripReminder` (App, desktop) sends one desktop notification per start, until "Đã hiểu" removes the key. Nothing is moved to the server by itself: it needs a key, and a pace chosen per story. "Quét chương mới" treats these stories like any other, so it uploads all their remaining chapters at once.
 
 ### Settings: three copies
 

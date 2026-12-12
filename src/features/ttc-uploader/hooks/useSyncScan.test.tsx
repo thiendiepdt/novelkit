@@ -4,13 +4,11 @@ import type { ReactNode } from 'react';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { UploadQueueContext } from '@/shared/context/UploadQueueContext';
 import { useSyncScan } from './useSyncScan';
-import { DripContext } from '../drip/dripContextDefs';
 import { BoardContext } from '../board/boardContextDefs';
 import type { BoardEngine } from '../board/boardEngine';
 import type { FolderCheck } from '../board/folderCheck';
 import type { BoardSnapshot } from '../board/boardEngine';
 import { BoardApiError, type StoryView } from '../board/types';
-import type { DripEngine, DripSnapshot } from '../drip/dripEngine';
 import type { TtcChapter, TtcStory, UploadOptions } from '../types';
 
 const notifyUser = vi.fn<(title: string, body: string) => Promise<void>>(async () => {});
@@ -81,7 +79,7 @@ const addJob = vi.fn<(options: UploadOptions, title: string) => string>(options 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <SettingsProvider>
     <UploadQueueContext.Provider
-      value={{ jobs: [], addJob, waitForJob: vi.fn(), removeJob: vi.fn(), cancelJob: vi.fn(), clearDone: vi.fn(), getJobForBook: () => undefined }}
+      value={{ jobs: [], addJob, removeJob: vi.fn(), cancelJob: vi.fn(), clearDone: vi.fn(), getJobForBook: () => undefined }}
     >
       {children}
     </UploadQueueContext.Provider>
@@ -168,26 +166,6 @@ describe('useSyncScan', () => {
     const byId = Object.fromEntries(result.current.rows.map(r => [r.book.id, r.state]));
     expect(byId[1]).toMatchObject({ kind: 'invalid', reason: expect.stringContaining('HTTP 502') });
     expect(byId[3]).toMatchObject({ kind: 'synced' });
-  });
-  it('leaves stories that drip to the update board alone', async () => {
-    const snapshot = {
-      intervalMinutes: 5,
-      lastTurnAt: 0,
-      nextPostAt: 0,
-      activity: null,
-      history: [],
-      plans: [{ bookId: 1, bookTitle: 'Truyện 1', account: 'thiendiepdt', initialBatch: 100, status: 'paused', createdAt: 0 }],
-    } satisfies DripSnapshot;
-    const withDrip = ({ children }: { children: ReactNode }) =>
-      wrapper({ children: <DripContext.Provider value={{ engine: {} as DripEngine, snapshot }}>{children}</DripContext.Provider> });
-
-    const { result } = renderHook(() => useSyncScan('thiendiepdt'), { wrapper: withDrip });
-    await act(() => result.current.runScan());
-    await waitFor(() => expect(result.current.checking).toBe(false));
-
-    const row = result.current.rows.find(r => r.book.id === 1)!;
-    expect(row.state).toMatchObject({ kind: 'invalid', reason: expect.stringContaining('nổi trên bảng cập nhật') });
-    expect(invokeMock).not.toHaveBeenCalledWith('ttc_read_folder_files', { folderPath: '/books/1' });
   });
 
   describe('with stories on the update-board server', () => {
@@ -288,19 +266,6 @@ describe('useSyncScan', () => {
       const { result } = await scan();
       expect(board.check).not.toHaveBeenCalled();
       expect(stateOf(result.current.rows, 1)).toMatchObject({ kind: 'new', from: 3, to: 4 });
-    });
-
-    it('checks a story that has a drip plan and is on the server as a server story first', async () => {
-      const dripSnapshot = {
-        intervalMinutes: 5, lastTurnAt: 0, nextPostAt: 0, activity: null, history: [],
-        plans: [{ bookId: 1, bookTitle: 'Truyện 1', account: 'thiendiepdt', initialBatch: 100, status: 'paused', createdAt: 0 }],
-      } satisfies DripSnapshot;
-      const both = ({ children }: { children: ReactNode }) =>
-        withBoard({ children: <DripContext.Provider value={{ engine: {} as DripEngine, snapshot: dripSnapshot }}>{children}</DripContext.Provider> });
-      const { result } = renderHook(() => useSyncScan('thiendiepdt'), { wrapper: both });
-      await act(() => result.current.runScan());
-      await waitFor(() => expect(result.current.checking).toBe(false));
-      expect(stateOf(result.current.rows, 1)).toEqual({ kind: 'server-new', digest: 'd1', newCount: 2 });
     });
 
     it('shows the reason when the check of a story rejects, and goes on', async () => {

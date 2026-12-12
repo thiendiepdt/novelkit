@@ -7,9 +7,7 @@ import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import { BoardContext } from './board/boardContextDefs';
 import type { BoardEngine, BoardSnapshot } from './board/boardEngine';
 import type { StoryView } from './board/types';
-import type { BoardAlerts, BoardBookControls, UploadToolbar } from './components';
-import { DripContext } from './drip/dripContextDefs';
-import type { DripSnapshot } from './drip/dripEngine';
+import type { BoardAlerts, BoardBookControls, EndedDripNotice, UploadToolbar } from './components';
 import type { TtcStory } from './types';
 import TtcUploaderPage from './TtcUploaderPage';
 
@@ -51,20 +49,24 @@ vi.mock('./components', async (original) => {
         ))}
       </>
     ),
+    EndedDripNotice: ({ account, opening, onOpenBook }: ComponentProps<typeof EndedDripNotice>) => (
+      <button disabled={opening === 11} onClick={() => onOpenBook(11, 'Truyện Mười Một')}>
+        {`truyện nổi bảng cũ của ${account}`}
+      </button>
+    ),
     BookDetailHeader: ({ book, onBack }: { book: TtcStory; onBack: () => void }) => (
       <>
         <p data-testid="open-book">{book.title}</p>
         <button onClick={onBack}>Quay lại</button>
       </>
     ),
-    UploadToolbar: ({ uploadMode, uploadModeLock, onUploadModeChange, modeControls }: ComponentProps<typeof UploadToolbar>) => (
+    UploadToolbar: ({ uploadMode, uploadModeLock, onUploadModeChange, serverControls }: ComponentProps<typeof UploadToolbar>) => (
       <>
         <p data-testid="toolbar">{`${uploadMode} | ${uploadModeLock}`}</p>
         <button onClick={() => onUploadModeChange('server')}>chọn server</button>
-        {modeControls as ReactNode}
+        {uploadMode === 'server' && (serverControls as ReactNode)}
       </>
     ),
-    DripBookControls: () => <p data-testid="controls">drip</p>,
     BoardBookControls: ({ book, account, uploadBusy }: ComponentProps<typeof BoardBookControls>) => (
       <p data-testid="controls">{`server ${book.id} ${account} ${uploadBusy}`}</p>
     ),
@@ -73,14 +75,13 @@ vi.mock('./components', async (original) => {
 
 interface World {
   lock?: string | null;
-  plans?: { bookId: number; status: string }[];
-  job?: Pick<UploadJob, 'status' | 'silent'>;
+  job?: Pick<UploadJob, 'status'>;
   stories?: Pick<StoryView, 'ttcBookId' | 'status' | 'title'>[];
 }
 
 function open(first: World = {}) {
   const refresh = vi.fn(async () => {});
-  const App = ({ lock = null, plans = [], job, stories = [] }: World) => (
+  const App = ({ lock = null, job, stories = [] }: World) => (
     <SettingsProvider>
       <UploadQueueContext.Provider
         value={{ jobs: [], getJobForBook: () => job } as unknown as ComponentProps<typeof UploadQueueContext.Provider>['value']}
@@ -88,9 +89,7 @@ function open(first: World = {}) {
         <BoardContext.Provider
           value={{ engine: { refresh, lockReason: () => lock } as unknown as BoardEngine, snapshot: { stories } as unknown as BoardSnapshot }}
         >
-          <DripContext.Provider value={{ engine: null, snapshot: { plans } as unknown as DripSnapshot }}>
-            <TtcUploaderPage />
-          </DripContext.Provider>
+          <TtcUploaderPage />
         </BoardContext.Provider>
       </UploadQueueContext.Provider>
     </SettingsProvider>
@@ -105,7 +104,6 @@ const controls = () => screen.queryByTestId('controls')?.textContent;
 
 const card = () => screen.getByTestId('card').textContent;
 
-const PLAN = { bookId: 7, status: 'running' };
 const LOCK = 'trên server';
 
 describe('TtcUploaderPage: how the open story is published', () => {
@@ -341,6 +339,19 @@ describe('TtcUploaderPage: how the open story is published', () => {
     });
   });
 
+  it('opens a story of the ended drips, or names it when TTC has it no more', async () => {
+    open();
+    const fromNotice = () => click('truyện nổi bảng cũ của me');
+    fromNotice();
+    await act(() => Promise.resolve());
+    expect(screen.getByRole('alert').textContent).toContain('Không tìm thấy truyện “Truyện Mười Một” trên TTC');
+    fetchAllBooks.mockResolvedValue([{ id: 11, title: 'Tên mới' } as TtcStory]);
+    fromNotice();
+    await act(() => Promise.resolve());
+    expect(screen.getByTestId('open-book').textContent).toBe('Tên mới');
+    expect(toolbar()).toBe('now | null');
+  });
+
   it('is in server mode for as long as the server side locks the story, in its list or not', () => {
     const { show } = open();
     click('Truyện A');
@@ -349,30 +360,31 @@ describe('TtcUploaderPage: how the open story is published', () => {
     expect(toolbar()).toBe(`server | ${LOCK}`);
     expect(controls()).toBe('server 7 me false');
     // Before any other reason.
-    show({ lock: LOCK, plans: [PLAN], job: { status: 'uploading' } });
+    show({ lock: LOCK, job: { status: 'uploading' } });
     expect(toolbar()).toBe(`server | ${LOCK}`);
     show({});
     expect(toolbar()).toBe('now | null');
   });
 
-  it('keeps the two other ways as they were', () => {
-    const { show } = open({ plans: [PLAN] });
+  it('stays with the upload of the story while it waits or runs', () => {
+    const { show } = open({ job: { status: 'pending' } });
     click('Truyện A');
-    expect(toolbar()).toBe('drip | Truyện đang nổi bảng: bấm "Dừng hẳn" để quay về đăng ngay');
-    expect(controls()).toBe('drip');
-    show({ job: { status: 'pending' } });
-    expect(toolbar()).toBe('now | Truyện đang có tiến trình upload thường, chờ nó xong hoặc hủy nó trước');
+    expect(toolbar()).toBe('now | Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước');
+    expect(controls()).toBeUndefined();
     show({ job: { status: 'done' } });
     expect(toolbar()).toBe('now | null');
   });
 
-  it('tells the server controls about every upload of the story, those of a drip plan just stopped included', () => {
+  it('tells the server controls about the upload of the story', () => {
     const { show } = open();
     click('Truyện A');
     click('chọn server');
     expect([toolbar(), controls()]).toEqual(['server | null', 'server 7 me false']);
-    show({ job: { status: 'uploading', silent: true } });
-    expect([toolbar(), controls()]).toEqual(['server | null', 'server 7 me true']);
+    show({ job: { status: 'uploading' } });
+    expect([toolbar(), controls()]).toEqual([
+      'server | Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước',
+      'server 7 me true',
+    ]);
     show({ job: { status: 'error' } });
     expect(controls()).toBe('server 7 me false');
   });

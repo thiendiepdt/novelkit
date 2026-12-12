@@ -30,8 +30,7 @@ import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
 import { fetchAllBooks } from './utils/ttcLists';
 import { useBoard, useOpenStoryRefresh } from './board';
-import { useDrip } from './drip';
-import { BoardAlerts, BoardBookControls, DripBookControls, DripModal } from './components';
+import { BoardAlerts, BoardBookControls, EndedDripNotice } from './components';
 import { FolderSyncNote } from './components/FolderSyncNote';
 import type { UploadMode } from './components/UploadToolbar';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -97,15 +96,13 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   };
   const [selectedBook, setSelectedBook] = useState<TtcStory | null>(null);
   const chapters = useTtcChapters(selectedBook, account.username);
-  const drip = useDrip();
   const { engine: boardEngine, snapshot: boardSnapshot } = useBoard();
   const uploadQueue = useUploadQueueContext();
-  /** Mode picked for the open story; one that the server or a drip plan publishes is always in that mode. */
+  /** Mode picked for the open story; one that the server publishes is always in mode `server`. */
   const [modeChoice, setModeChoice] = useState<UploadMode>('now');
   // The lock, not the list of stories: a story may be on the server without being in it.
   const boardLock = selectedBook ? (boardEngine?.lockReason(selectedBook.id) ?? null) : null;
   useOpenStoryRefresh(boardEngine, boardLock !== null);
-  const [showDrip, setShowDrip] = useState(false);
 
   // ─── Modal state ────────────────────────────────────────
   const [editingBookId, setEditingBookId] = useState<number | null>(null);
@@ -133,13 +130,13 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
     void boardEngine?.refresh();
   }, [chapters, boardEngine]);
 
-  /** Why the story of an alert of the server could not be opened, shown above the list. */
+  /** Why the story of an alert or of the ended drips could not be opened, shown above the list. */
   const [openError, setOpenError] = useState<string | null>(null);
   /** The story being looked up (state, to show it) and the lookup that may still answer (ref, to ignore the others). */
   const [opening, setOpening] = useState<number | null>(null);
   const lookup = useRef<{ token: number; bookId: number | null }>({ token: 0, bookId: null });
   // Whatever the user opens or leaves meanwhile wins: a late answer of the lookup does nothing.
-  const view = [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync, showDrip];
+  const view = [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync];
   const [viewSeen, setViewSeen] = useState(view);
   if (view.some((part, i) => part !== viewSeen[i])) {
     setViewSeen(view);
@@ -147,18 +144,18 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   }
   useEffect(() => {
     lookup.current = { token: lookup.current.token + 1, bookId: null };
-  }, [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync, showDrip]);
+  }, [selectedBook, editingBookId, showCreateModal, deletingBook, showDownloadAllModal, showAbandonCheck, showSyncScan, meoBook, showMeoResync]);
   /**
-   * Open the story of an alert. The loaded list may not have it (another page, another status, a
+   * Open the story of an alert or of the ended drips. The loaded list may not have it (another page, another status, a
    * search), so TTC is asked for all the stories of the account. Pressed for another story
    * meanwhile, the last press counts: the answer of the lookup it replaces does nothing.
    */
-  const openBoardBook = async (bookId: number) => {
+  const openBookById = async (bookId: number, knownTitle?: string) => {
     if (lookup.current.bookId === bookId) return;
     setOpenError(null);
     const known = books.allBooks.find((b) => b.id === bookId);
     if (known) return handleSelectBook(known);
-    const title = boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? `số ${bookId}`;
+    const title = knownTitle ?? boardSnapshot?.stories.find((s) => s.ttcBookId === bookId)?.title ?? `số ${bookId}`;
     const token = lookup.current.token + 1;
     lookup.current = { token, bookId };
     setOpening(bookId);
@@ -185,18 +182,10 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
 
   // ─── WORK VIEW: Resync a selected book ──────────────────
   if (selectedBook) {
-    const dripPlan = drip.snapshot?.plans.find((p) => p.bookId === selectedBook.id);
     const bookJob = uploadQueue.getJobForBook(selectedBook.id);
     const uploadBusy = bookJob?.status === 'pending' || bookJob?.status === 'uploading';
-    const normalUploadBusy = uploadBusy && !bookJob?.silent;
-    const uploadMode: UploadMode = boardLock !== null ? 'server' : dripPlan ? 'drip' : modeChoice;
-    const uploadModeLock =
-      boardLock ??
-      (dripPlan
-        ? 'Truyện đang nổi bảng: bấm "Dừng hẳn" để quay về đăng ngay'
-        : normalUploadBusy
-          ? 'Truyện đang có tiến trình upload thường, chờ nó xong hoặc hủy nó trước'
-          : null);
+    const uploadMode: UploadMode = boardLock !== null ? 'server' : modeChoice;
+    const uploadModeLock = boardLock ?? (uploadBusy ? 'Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước' : null);
     return (
       // Scrolls as a whole when the window is too short for the tables' minimum height,
       // instead of cutting them off.
@@ -248,22 +237,8 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
             uploadMode={uploadMode}
             onUploadModeChange={setModeChoice}
             uploadModeLock={uploadModeLock}
-            modeControls={
-              uploadMode === 'server' ? (
-                <BoardBookControls
-                  key={selectedBook.id}
-                  book={selectedBook}
-                  account={account.username}
-                  uploadBusy={uploadBusy}
-                />
-              ) : (
-                <DripBookControls
-                  key={selectedBook.id}
-                  book={selectedBook}
-                  account={account.username}
-                  normalUploadBusy={normalUploadBusy}
-                />
-              )
+            serverControls={
+              <BoardBookControls key={selectedBook.id} book={selectedBook} account={account.username} uploadBusy={uploadBusy} />
             }
           />
         </div>
@@ -362,9 +337,6 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           onScanSync={() => setShowSyncScan(true)}
           onMeoResync={() => setShowMeoResync(true)}
           meoSynced={meoSynced}
-          onOpenDrip={() => setShowDrip(true)}
-          dripRunning={drip.snapshot?.plans.filter((p) => p.status === 'running').length ?? 0}
-          dripTotal={drip.snapshot?.plans.length ?? 0}
         />
 
         <div style={{ animation: 'slideUp 0.4s ease-out' }}>
@@ -400,7 +372,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
         </div>
       )}
 
-      <BoardAlerts account={account.username} opening={opening} onRelogin={auth.addAccount} onOpenBook={(id) => void openBoardBook(id)} />
+      <BoardAlerts account={account.username} opening={opening} onRelogin={auth.addAccount} onOpenBook={(id) => void openBookById(id)} />
+
+      <EndedDripNotice account={account.username} opening={opening} onOpenBook={(id, title) => void openBookById(id, title)} />
 
       {auth.error && (
         <div className="bg-crimson/10 border border-crimson/30 rounded-lg p-3 mb-3 text-sm text-crimson flex items-center justify-between gap-3">
@@ -488,7 +462,6 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
                   onEdit={setEditingBookId}
                   onResync={handleSelectBook}
                   onDelete={setDeletingBook}
-                  dripStatus={drip.snapshot?.plans.find((p) => p.bookId === book.id)?.status}
                   boardStory={boardSnapshot?.stories.find((s) => s.ttcBookId === book.id)}
                   note={tabs.tab === 'unsynced' ? <FolderSyncNote status={tabs.folderSync.statusOf(book.id)} /> : undefined}
                   onMeoTruyen={setMeoBook}
@@ -562,20 +535,6 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           onOpenBook={(book) => {
             setShowSyncScan(false);
             handleSelectBook(book);
-          }}
-        />
-      )}
-
-      {/* "Nổi trên bảng cập nhật": every drip plan and the shared interval */}
-      {showDrip && (
-        <DripModal
-          account={account.username}
-          onClose={() => setShowDrip(false)}
-          onOpenBook={(bookId) => {
-            const book = books.allBooks.find((b) => b.id === bookId);
-            setShowDrip(false);
-            if (book) handleSelectBook(book);
-            else books.handleSearchChange(drip.snapshot?.plans.find((p) => p.bookId === bookId)?.bookTitle ?? '');
           }}
         />
       )}

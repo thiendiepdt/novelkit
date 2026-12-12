@@ -17,8 +17,7 @@ const KEY_SETTLE_MS = 800;
 
 /**
  * Keeps the app in step with the update-board server (desktop), whatever page is open: the
- * stories it publishes, the TTC cookies it uses, and the alerts. Sits outside `DripProvider`,
- * which must know the stories it may not drip.
+ * stories it publishes, the TTC cookies it uses, and the alerts.
  */
 export function BoardProvider({ children }: { children: ReactNode }) {
   const { globalSettings, bookSettings, getSettingsForBook, updateBookSettings } = useSettingsContext();

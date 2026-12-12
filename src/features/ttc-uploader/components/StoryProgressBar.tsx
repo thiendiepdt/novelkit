@@ -1,5 +1,5 @@
-/** Thin bar: chapters on TTC out of the folder. */
-export function DripProgressBar({ posted, total, className = '' }: { posted: number; total: number; className?: string }) {
+/** Thin bar: chapters on TTC out of all the chapters of the story. */
+export function StoryProgressBar({ posted, total, className = '' }: { posted: number; total: number; className?: string }) {
   const ratio = total > 0 ? Math.min(1, posted / total) : 0;
   return (
     <div

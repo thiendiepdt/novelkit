@@ -11,9 +11,8 @@ import { describeBoardError } from '../board/client';
 import type { FolderCheck } from '../board/folderCheck';
 import { boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from '../board/format';
 import type { StorySettings } from '../board/types';
-import { useDrip } from '../drip';
 import type { TtcStory } from '../types';
-import { DripProgressBar } from './DripProgressBar';
+import { StoryProgressBar } from './StoryProgressBar';
 
 /** First batch and chapters per turn, in original chapters: settings that only the server has. */
 type Pace = Pick<StorySettings, 'initialBatch' | 'perTurn'>;
@@ -152,7 +151,6 @@ interface BoardBookControlsProps {
  */
 export function BoardBookControls({ book, account, uploadBusy }: BoardBookControlsProps) {
   const { engine, snapshot } = useBoard();
-  const { snapshot: drip } = useDrip();
   const { settings } = useSettings(book.id);
   const { openSettings } = useSettingsModal();
   const id = useId();
@@ -216,11 +214,9 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
       : null
     : uploadBusy
       ? 'Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước'
-      : drip?.plans.some((p) => p.bookId === book.id)
-        ? 'Truyện đang nổi bảng từ máy này: bấm "Dừng hẳn" ở cách đăng đó trước'
-        : !account
-          ? 'Chưa rõ tên tài khoản TTC của truyện: đăng nhập lại TTC trước'
-          : null;
+      : !account
+        ? 'Chưa rõ tên tài khoản TTC của truyện: đăng nhập lại TTC trước'
+        : null;
 
   // Ids of the texts that say why a button is disabled: its tooltip cannot be reached without a mouse.
   const stepId = `${id}-step`;
@@ -420,7 +416,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
           </div>
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <DripProgressBar posted={story.originalsOnTtc} total={story.originalsTotal} className="flex-1 max-w-md" />
+            <StoryProgressBar posted={story.originalsOnTtc} total={story.originalsTotal} className="flex-1 max-w-md" />
             <span className="text-[11px] text-text-secondary whitespace-nowrap">
               {story.originalsOnTtc}/{story.originalsTotal} chương gốc đã lên TTC
             </span>
