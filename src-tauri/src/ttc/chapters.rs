@@ -1,17 +1,16 @@
 use regex::Regex;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
 use tauri::{AppHandle, Emitter, Listener};
-use tokio::fs::OpenOptions;
-use tokio::io::AsyncWriteExt;
 use tokio::time::sleep;
 
 use super::client::{get_client, get_session_for, get_ttc_base, user_agent};
+use super::download::{read_chapter_reply, ChapterError};
 use super::types::*;
-use super::utils::sanitize_filename;
+use crate::net::describe_request_error;
 
 // ─── Fetch Chapters Command ───────────────────────────────
 
@@ -618,7 +617,7 @@ fn describe_rejection(status: reqwest::StatusCode, body: &str) -> String {
 }
 
 /// Seconds from "chờ Ns" in TTC's text.
-fn parse_wait_seconds(text: &str) -> Option<u64> {
+pub(super) fn parse_wait_seconds(text: &str) -> Option<u64> {
     let caps = Regex::new(r"chờ\s+(\d+)s").unwrap().captures(text)?;
     Some(caps[1].parse().unwrap_or(60))
 }
@@ -860,6 +859,35 @@ mod upload_failure_tests {
 
 // ─── Download Chapter Command ─────────────────────────────
 
+/// A page that takes longer is not coming.
+const CHAPTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// One try at the title and text of a chapter, from its edit page.
+pub(super) async fn fetch_chapter(
+    app: &AppHandle,
+    book_id: i64,
+    chapter_number: i64,
+    account: Option<&str>,
+) -> Result<DownloadedChapter, ChapterError> {
+    let session = get_session_for(app, account).map_err(|_| ChapterError::LoggedOut)?;
+    let base_url = get_ttc_base(app).await.map_err(ChapterError::Transient)?;
+    let url = format!("{}/sua-chuong/{}/{}", base_url, book_id, chapter_number);
+
+    let network = |e: reqwest::Error| ChapterError::Transient(describe_request_error(&e));
+    let resp = get_client(app)
+        .get(&url)
+        .header("Cookie", format!("session={}", session))
+        .header("User-Agent", user_agent(app))
+        .timeout(CHAPTER_TIMEOUT)
+        .send()
+        .await
+        .map_err(network)?;
+    let status = resp.status();
+    let path = resp.url().path().to_string();
+    let body = resp.text().await.map_err(network)?;
+    read_chapter_reply(status, &path, &body)
+}
+
 #[tauri::command]
 pub async fn ttc_download_chapter(
     app: AppHandle,
@@ -867,241 +895,7 @@ pub async fn ttc_download_chapter(
     chapter_number: i64,
     account: Option<String>,
 ) -> Result<DownloadedChapter, String> {
-    let session = get_session_for(&app, account.as_deref())?;
-
-    let base_url = get_ttc_base(&app).await?;
-    let url = format!("{}/sua-chuong/{}/{}", base_url, book_id, chapter_number);
-
-    let client = get_client(&app);
-    let resp = client
-        .get(&url)
-        .header("Cookie", format!("session={}", session))
-        .header("User-Agent", user_agent(&app))
-        .send()
+    fetch_chapter(&app, book_id, chapter_number, account.as_deref())
         .await
-        .map_err(|e| format!("Request failed: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-
-    let html = resp
-        .text()
-        .await
-        .map_err(|e| format!("Read error: {}", e))?;
-
-    // Parse the HTML document
-    let document = scraper::Html::parse_document(&html);
-
-    // Extract title from: <input ... name="title" ... value="...">
-    let title_selector = scraper::Selector::parse("input[name='title']").unwrap();
-    let title = document
-        .select(&title_selector)
-        .next()
-        .and_then(|el| el.value().attr("value"))
-        .map(|s| s.to_string())
-        .ok_or("Không tìm thấy tiêu đề chương trong trang sửa chương")?;
-
-    // Extract content from: <textarea ... name="content" ...>...</textarea>
-    let content_selector = scraper::Selector::parse("textarea[name='content']").unwrap();
-    let mut content = document
-        .select(&content_selector)
-        .next()
-        .map(|el| el.text().collect::<String>())
-        .ok_or("Không tìm thấy nội dung chương trong trang sửa chương")?;
-
-    // Normalize HTML line breaks
-    content = content
-        .replace("<br>", "\n")
-        .replace("<br/>", "\n")
-        .replace("<br />", "\n")
-        .replace("</p><p>", "\n\n")
-        .replace("<p>", "")
-        .replace("</p>", "\n");
-
-    Ok(DownloadedChapter { title, content })
-}
-
-// ─── Download All Chapters Command ────────────────────────
-
-#[tauri::command]
-pub async fn ttc_download_all_chapters(
-    app: AppHandle,
-    options: DownloadAllOptions,
-    job_id: String,
-) -> Result<(), String> {
-    let cancel_flag = Arc::new(AtomicBool::new(false));
-    let cancel_flag_clone = cancel_flag.clone();
-
-    let event_name = format!("ttc://cancel-download-{}", job_id);
-    let event_id = app.listen(event_name.clone(), move |_| {
-        cancel_flag_clone.store(true, Ordering::SeqCst);
-    });
-
-    let app_clone = app.clone();
-    let emit = move |event: DownloadAllProgressEvent| {
-        let _ = app_clone.emit("ttc://download-all-progress", event);
-    };
-
-    emit(DownloadAllProgressEvent {
-        current: 0,
-        total: 0,
-        current_title: "Đang lấy danh sách chương...".to_string(),
-        success: 0,
-        failed: 0,
-        status: "fetching_list".to_string(),
-        message: None,
-    });
-
-    // 1. Fetch all chapters
-    let mut all_chapters = Vec::new();
-    let mut current_page = 1;
-    let mut total_pages = 1;
-
-    while current_page <= total_pages {
-        if cancel_flag.load(Ordering::SeqCst) {
-            app.unlisten(event_id);
-            return Err("Bị hủy bởi người dùng".into());
-        }
-
-        match ttc_fetch_chapters(app.clone(), options.book_id, Some(current_page), Some(100), options.account.clone()).await
-        {
-            Ok(resp) => {
-                total_pages = resp.total_pages;
-                all_chapters.extend(resp.chapters);
-                current_page += 1;
-            }
-            Err(e) => {
-                return Err(format!(
-                    "Lỗi khi lấy danh sách chương trang {}: {}",
-                    current_page, e
-                ));
-            }
-        }
-    }
-
-    let total = all_chapters.len();
-    if total == 0 {
-        return Err("Không tìm thấy chương nào để tải.".to_string());
-    }
-
-    all_chapters.sort_by_key(|chapter| chapter.chapter_number);
-
-    let mut success_count = 0;
-    let mut failed_count = 0;
-    let delay = std::time::Duration::from_millis(options.delay_ms.unwrap_or(100));
-    let chunk_size = options.chunk_size.unwrap_or(100) as usize;
-
-    let thread_count = options.threads.unwrap_or(1).max(1).min(5) as usize;
-    let indexed_chapters: Vec<(usize, &TtcChapter)> = all_chapters.iter().enumerate().collect();
-
-    for chunk in indexed_chapters.chunks(thread_count) {
-        if cancel_flag.load(Ordering::SeqCst) {
-            app.unlisten(event_id);
-            return Err("Bị hủy bởi người dùng".into());
-        }
-
-        let mut futures = Vec::new();
-
-        for (i, ch) in chunk {
-            emit(DownloadAllProgressEvent {
-                current: *i,
-                total,
-                current_title: ch.title.clone(),
-                success: success_count,
-                failed: failed_count,
-                status: "downloading".to_string(),
-                message: None,
-            });
-
-            let app_clone = app.clone();
-            let book_id = options.book_id;
-            let chapter_number = ch.chapter_number;
-            let account = options.account.clone();
-
-            futures.push(async move {
-                let res = ttc_download_chapter(app_clone, book_id, chapter_number, account).await;
-                (*i, (*ch).clone(), res)
-            });
-        }
-
-        let results = futures::future::join_all(futures).await;
-
-        for (i, ch, result) in results {
-            match result {
-                Ok(downloaded) => {
-                    let content_to_write =
-                        format!("{}\n\n{}\n\n", downloaded.title, downloaded.content);
-
-                    let file_path = match options.mode.as_str() {
-                        "single" => PathBuf::from(&options.save_dir),
-                        "split" => {
-                            let name = format!(
-                                "Chương {:04} - {}.txt",
-                                ch.chapter_number,
-                                sanitize_filename(&ch.title)
-                            );
-                            Path::new(&options.save_dir).join(name)
-                        }
-                        "chunked" => {
-                            let chunk_index = i / chunk_size;
-                            let start_chap = chunk_index * chunk_size + 1;
-                            let end_chap = std::cmp::min((chunk_index + 1) * chunk_size, total);
-                            let name = format!(
-                                "{} ({} - {}).txt",
-                                sanitize_filename(&options.book_title),
-                                start_chap,
-                                end_chap
-                            );
-                            Path::new(&options.save_dir).join(name)
-                        }
-                        _ => return Err(format!("Chế độ tải không hợp lệ: {}", options.mode)),
-                    };
-
-                    let mut file_opts = OpenOptions::new();
-                    file_opts.create(true).append(true);
-                    if options.mode == "split" {
-                        file_opts.write(true).truncate(true).append(false);
-                    }
-
-                    match file_opts.open(&file_path).await {
-                        Ok(mut f) => {
-                            if let Err(e) = f.write_all(content_to_write.as_bytes()).await {
-                                failed_count += 1;
-                                log::error!("Write error: {}", e);
-                            } else {
-                                success_count += 1;
-                            }
-                        }
-                        Err(e) => {
-                            failed_count += 1;
-                            log::error!("File open error: {}", e);
-                        }
-                    }
-                }
-                Err(e) => {
-                    failed_count += 1;
-                    log::error!("Download chapter {} error: {}", ch.chapter_number, e);
-                }
-            }
-        }
-
-        sleep(delay).await;
-    }
-
-    emit(DownloadAllProgressEvent {
-        current: total,
-        total,
-        current_title: "".to_string(),
-        success: success_count,
-        failed: failed_count,
-        status: "done".to_string(),
-        message: Some(format!(
-            "Hoàn tất: {} thành công, {} thất bại",
-            success_count, failed_count
-        )),
-    });
-
-    app.unlisten(event_id);
-    Ok(())
+        .map_err(|e| e.message())
 }

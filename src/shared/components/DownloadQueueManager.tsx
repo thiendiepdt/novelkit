@@ -93,6 +93,8 @@ function JobItem({ job, onRemove, onCancel }: { job: DownloadJob, onRemove: () =
   const isDone = job.status === 'done';
   const isError = job.status === 'error';
   const isDownloading = job.status === 'downloading';
+  /** Chapters that could not be downloaded: the files are there, but not whole. */
+  const missing = job.report?.missing.length ?? 0;
 
   let percent = 0;
   if (job.progress && job.progress.total > 0) {
@@ -121,8 +123,8 @@ function JobItem({ job, onRemove, onCancel }: { job: DownloadJob, onRemove: () =
       </div>
 
       <div className="flex justify-between items-center text-[10px] mb-1.5">
-        <span className={`${isError ? 'text-crimson' : isDone ? 'text-jade' : isDownloading ? 'text-gold' : 'text-text-dim'}`}>
-          {isError ? 'Lỗi' : isDone ? 'Hoàn tất' : isDownloading ? 'Đang tải...' : 'Chờ tải...'}
+        <span className={`${isError || missing > 0 ? 'text-crimson' : isDone ? 'text-jade' : isDownloading ? 'text-gold' : 'text-text-dim'}`}>
+          {isError ? 'Lỗi' : missing > 0 ? `Thiếu ${missing} chương` : isDone ? 'Hoàn tất' : isDownloading ? 'Đang tải...' : 'Chờ tải...'}
         </span>
         {isDownloading && job.progress && (
           <span className="text-text-dim">
@@ -134,7 +136,7 @@ function JobItem({ job, onRemove, onCancel }: { job: DownloadJob, onRemove: () =
       {(isDownloading || isDone) && !isError && (
         <div className="w-full h-1.5 bg-bg-hover rounded-full overflow-hidden">
           <div 
-            className={`h-full rounded-full transition-all duration-300 ${isDone ? 'bg-jade' : 'bg-gold'}`}
+            className={`h-full rounded-full transition-all duration-300 ${missing > 0 ? 'bg-crimson' : isDone ? 'bg-jade' : 'bg-gold'}`}
             style={{ width: `${percent}%` }}
           />
         </div>
@@ -142,7 +144,7 @@ function JobItem({ job, onRemove, onCancel }: { job: DownloadJob, onRemove: () =
 
       {isDownloading && job.progress?.current_title && (
         <p className="text-[10px] text-text-dim truncate mt-1.5">
-          {job.progress.current_title}
+          {job.progress.message ?? job.progress.current_title}
         </p>
       )}
 

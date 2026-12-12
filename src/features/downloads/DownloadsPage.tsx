@@ -1,11 +1,13 @@
 import { useDownloadQueue } from '@/shared/context/useDownloadQueue';
 import { isTauri } from '@/shared/utils/platform';
 import { invoke } from '@tauri-apps/api/core';
-import { Download, Package, Folder } from 'lucide-react';
+import { Download, Package, Folder, RefreshCw } from 'lucide-react';
 import { Tooltip } from '@/shared/components';
+import { DownloadOutcome } from './DownloadOutcome';
+import { isComplete } from './outcome';
 
 export default function DownloadsPage() {
-  const { jobs, removeJob, cancelJob, clearDone } = useDownloadQueue();
+  const { jobs, addJob, removeJob, cancelJob, clearDone } = useDownloadQueue();
 
   if (!isTauri()) {
     return (
@@ -87,7 +89,7 @@ export default function DownloadsPage() {
                         {isDownloading && job.progress ? (
                           <div className="space-y-2">
                             <div className="flex justify-between text-xs text-text-dim">
-                              <span className="truncate pr-4">{job.progress.current_title}</span>
+                              <span className={`truncate pr-4 ${job.progress.message ? 'text-gold' : ''}`}>{job.progress.message ?? job.progress.current_title}</span>
                               <span className="flex-shrink-0 font-medium">{job.progress.current} / {job.progress.total}</span>
                             </div>
                             <div className="w-full h-2 bg-bg-hover rounded-full overflow-hidden">
@@ -126,6 +128,7 @@ export default function DownloadsPage() {
                 {completedJobs.map(job => {
                   const isDone = job.status === 'done';
                   const isError = job.status === 'error';
+                  const incomplete = job.report !== undefined && !isComplete(job.report);
 
                   return (
                     <div key={job.id} className="bg-bg-primary border border-border-main rounded-xl p-4 flex flex-col md:flex-row md:items-center gap-4 group">
@@ -137,8 +140,8 @@ export default function DownloadsPage() {
                           {job.options.account && (
                             <span className="text-[11px] text-purple shrink-0" title="Tài khoản TTC chạy tác vụ này">@{job.options.account}</span>
                           )}
-                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${isDone ? 'bg-jade/15 text-jade' : 'bg-crimson/15 text-crimson'}`}>
-                            {isDone ? 'Thành công' : 'Thất bại'}
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${isDone && !incomplete ? 'bg-jade/15 text-jade' : 'bg-crimson/15 text-crimson'}`}>
+                            {!isDone ? 'Thất bại' : incomplete ? `Thiếu ${job.report!.missing.length} chương` : 'Thành công'}
                           </span>
                         </div>
                         {isError && job.error ? (
@@ -146,8 +149,23 @@ export default function DownloadsPage() {
                         ) : (
                           <p className="text-xs text-text-dim truncate">Đã lưu: {job.options.save_dir}</p>
                         )}
+                        {job.report && <DownloadOutcome report={job.report} />}
                       </div>
                       <div className="flex items-center gap-2 md:w-auto w-full justify-end flex-shrink-0 border-t md:border-t-0 border-border-main pt-3 md:pt-0">
+                        {(isError || incomplete) && (
+                          <Tooltip content="Tải lại cả truyện với cùng lựa chọn, ghi đè lên file cũ" side="top">
+                            <button
+                              onClick={() => {
+                                removeJob(job.id);
+                                addJob(job.options);
+                              }}
+                              className="px-3 py-1.5 bg-gold text-bg-primary text-xs font-bold rounded-lg hover:bg-gold/90 transition-colors flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <RefreshCw size={14} />
+                              Tải lại
+                            </button>
+                          </Tooltip>
+                        )}
                         {isDone && (
                           <Tooltip content="Mở thư mục chứa truyện đã tải xuống" side="top">
                             <button

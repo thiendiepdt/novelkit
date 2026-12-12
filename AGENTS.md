@@ -64,7 +64,8 @@ src-tauri/                  # Tauri Rust backend (desktop only)
 │       ├── session.rs       # Accounts as managed state, login window, account commands
 │       ├── image.rs         # Image proxy with in-memory cache
 │       ├── books.rs         # Book CRUD: fetch list, HTML forms, create story, cover upload
-│       ├── chapters.rs      # Chapter fetch, parse, upload, download commands
+│       ├── chapters.rs      # Chapter fetch, parse, upload commands
+│       ├── download.rs      # Download of a whole story
 │       ├── revenue.rs       # Purchase notifications page + revenue ledger files (revenue/<user>/)
 │       └── utils.rs         # OS file manager opener, filename sanitization
 ├── capabilities/           # Tauri v2 permission/security config
@@ -236,8 +237,9 @@ Create story (CreateBookModal → useCreateBook):
 - `accounts.rs` — pure account list logic (`AccountsFile`), unit-tested without Tauri. `logged_in_at` (epoch ms) belongs to the cookie: only a login through the window sets it, a verification of the same cookie keeps it
 - `session.rs` — `TtcSession` managed state, login webview, `ttc_list_accounts` / `ttc_verify_active` / `ttc_switch_account` / `ttc_logout`; `account_for` hands the cookie to Rust code only
 - `image.rs` — `TtcImageCache` + `ttc_proxy_image` (CORS bypass via Rust fetch)
+- `download.rs` — `ttc_download_all_chapters`: tries again what TTC refuses for a moment, slows down, and reports what is missing and why (`DownloadReport`). A chapter is never dropped in silence
 - `books.rs` — `ttc_fetch_books`, `ttc_fetch_html`, `ttc_submit_multipart`, `ttc_create_story`, `ttc_delete_story`, `ttc_upload_cover`
-- `chapters.rs` — `ttc_fetch_chapters`, `ttc_parse_chapters`, `ttc_upload_chapters`, `ttc_download_chapter`, `ttc_download_all_chapters`. `read_batch_reply` decides what TTC's answer to a batch means (posted / wait / token rejected → fetch new tokens, at most twice / refused); an HTML answer, even with a 2xx, is a refusal (the login page of an expired session)
+- `chapters.rs` — `ttc_fetch_chapters`, `ttc_parse_chapters`, `ttc_upload_chapters`, `ttc_download_chapter`. `read_batch_reply` decides what TTC's answer to a batch means (posted / wait / token rejected → fetch new tokens, at most twice / refused); an HTML answer, even with a 2xx, is a refusal (the login page of an expired session)
 - `revenue.rs` — `ttc_fetch_purchases` (one page of `/thong-bao?type=purchase` for a named account), `revenue_read` / `revenue_write` (opaque JSON files `revenue/<username>/{sync,YYYY-MM}.json`, names validated)
 - `session.rs` emits `ttc://accounts-changed` (the `AccountsView`) on every account change; `useActiveTtcAccount` follows it
 - `utils.rs` — `ttc_open_folder`, `sanitize_filename`

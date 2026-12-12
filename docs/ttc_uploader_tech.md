@@ -89,7 +89,7 @@ Outside `ttc/`, `src-tauri/src/board_server.rs` holds the calls to the update-bo
 | `ttc_parse_chapters` | chapters | Parse `.txt` files from a local folder |
 | `ttc_upload_chapters` | chapters | Upload chapters with progress events; renews rejected upload tokens (see "Batch replies") |
 | `ttc_download_chapter` | chapters | Download single chapter content |
-| `ttc_download_all_chapters` | chapters | Download all chapters with multi-threading |
+| `ttc_download_all_chapters` | download | Every chapter of a story as .txt; resolves with a `DownloadReport` (see "Download" below) |
 | `ttc_proxy_image` | image | Fetch poster image via Rust to bypass CORS |
 | `ttc_read_local_file` | image | Read a local file as bytes |
 | `ttc_open_folder` | utils | Open folder in OS file manager |
@@ -395,6 +395,16 @@ SyncScanModal → useSyncScan
 - The scan refreshes the server's lists first and settles them before the first story. At the button each selected story is looked at again: one the server took since the scan is skipped and the notice says how many.
 - Pushes to the server run through the engine's command queue, which also lists the busy stories, so a row shows a push that another scan or page started. Each outcome is told on its row; when the user closed the modal (or scanned again) before the end, one desktop notification tells the whole batch. A push whose digest no longer holds (`check_again`, or the story left the server) can only be offered again by a new scan. A push is allowed when the story has unsaved local settings: it sends chapters only, and the server cuts with its saved ones.
 - Filter tabs (Tất cả / Chương mới / Chưa đồng bộ / Đã đồng bộ / Lỗi) only change what is shown: "Chọn tất cả" applies to the open tab, picks made in other tabs stay and are uploaded too. A push to the server sits in the tab of the upload it replaces (`server-new` with "Chương mới", `server-changed` with "Chưa đồng bộ").
+
+## Download ("Tải toàn bộ chương")
+
+`src-tauri/src/ttc/download.rs`. TTC pushes back when pages are asked for quickly (429, "chờ Ns", and 5xx when requests come back to back), so one request per chapter is not enough:
+
+- **Tries.** 429 and "chờ Ns" wait as long as TTC says (at least 15 s), network errors, 5xx, 403, an empty chapter and a page that is not the chapter wait 2, 5, 10, 20, 30 s; 404 and the like are final. After the first setback the download goes on one chapter at a time, 1 to 5 s apart, whatever the options say.
+- **Last round.** Chapters that used up their tries are asked for once more at the end. The merged files are written after that, so a late chapter is in its place (and an existing file is replaced, not appended to).
+- **Giving up.** Three chapters in a row without success stop the download (TTC is down), a login page stops it at once.
+- **Report.** `DownloadReport`: what is missing with its reason, `setbacks` (how often TTC pushed back, by reason), `stopped`, and `absent` (numbers TTC's own list skips). The downloads page shows all of it; "Thành công" means every listed chapter is in the files.
+- **Names.** `sanitize_filename` also removes control characters and cuts titles to 120 characters: Windows refuses the file otherwise, and the chapter was lost every time.
 
 ## Revenue ("Doanh thu")
 

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { isTauri } from '@/shared/utils/platform';
-import type { DownloadAllProgressEvent } from '@/shared/types/download';
+import type { DownloadAllProgressEvent, DownloadReport } from '@/shared/types/download';
 import { DownloadQueueContext } from './downloadQueueDefs';
 import type { DownloadJob } from './downloadQueueDefs';
 
@@ -99,10 +99,10 @@ export const DownloadQueueProvider = ({ children }: { children: ReactNode }) => 
     );
 
     try {
-      await invoke('ttc_download_all_chapters', { options: job.options, jobId: job.id });
+      const report = await invoke<DownloadReport>('ttc_download_all_chapters', { options: job.options, jobId: job.id });
       // Xong
       setJobs((prev) => 
-        prev.map((j) => j.id === job.id ? { ...j, status: 'done' as const } : j)
+        prev.map((j) => j.id === job.id ? { ...j, status: 'done' as const, report } : j)
       );
     } catch (e: unknown) {
       setJobs((prev) => 

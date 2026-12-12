@@ -19,5 +19,26 @@ export interface DownloadAllProgressEvent {
   success: number;
   failed: number;
   status: 'idle' | 'fetching_list' | 'downloading' | 'done' | 'error';
+  /** Set while it waits for TTC. */
   message?: string;
+}
+
+/** A chapter that is not in the saved files. */
+export interface MissingChapter {
+  chapterNumber: number;
+  title: string;
+  reason: string;
+}
+
+/** What a download ended with (Rust `ttc::download`). */
+export interface DownloadReport {
+  total: number;
+  success: number;
+  missing: MissingChapter[];
+  /** How often TTC pushed back, by reason, also where a later try worked. */
+  setbacks: Record<string, number>;
+  /** Why it ended before the last chapter was tried. */
+  stopped: string | null;
+  /** Numbers that TTC's own list skips. */
+  absent: number[];
 }

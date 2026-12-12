@@ -47,7 +47,7 @@ pub fn run() {
             ttc::chapters::ttc_read_folder_files,
             ttc::chapters::ttc_upload_chapters,
             ttc::chapters::ttc_download_chapter,
-            ttc::chapters::ttc_download_all_chapters,
+            ttc::download::ttc_download_all_chapters,
             // Image proxy
             ttc::image::ttc_proxy_image,
             ttc::image::ttc_read_local_file,

@@ -168,7 +168,7 @@ pub struct UploadChapterItem {
 
 // ─── Download Chapter (scraped from edit page) ─────────────
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DownloadedChapter {
     pub title: String,
     pub content: String,

@@ -2,6 +2,7 @@ pub mod accounts;
 pub mod books;
 pub mod chapters;
 pub mod client;
+pub mod download;
 pub mod image;
 pub mod revenue;
 pub mod session;

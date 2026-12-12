@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { DownloadAllOptions, DownloadAllProgressEvent } from '@/shared/types/download';
+import type { DownloadAllOptions, DownloadAllProgressEvent, DownloadReport } from '@/shared/types/download';
 
 // ─── Types ────────────────────────────────────────────────
 
@@ -12,6 +12,8 @@ export interface DownloadJob {
   status: DownloadJobStatus;
   progress: DownloadAllProgressEvent | null;
   error?: string;
+  /** Once `done`: it may still lack chapters. */
+  report?: DownloadReport;
   timestamp: number;
 }
 

@@ -34,8 +34,19 @@ pub async fn ttc_open_folder(path: String) -> Result<(), String> {
 
 // ─── Filename Sanitization ────────────────────────────────
 
-/// Replace characters that are invalid in Windows/macOS/Linux file names.
+/// Longest name made from a title. Windows takes 255 for the whole name; a story title and the
+/// numbers around it must fit too.
+const MAX_NAME_CHARS: usize = 120;
+
+/// A title as (a part of) a file name that opens on Windows/macOS/Linux: no forbidden or control
+/// characters, not too long, no dot or space at the end.
 pub fn sanitize_filename(name: &str) -> String {
     let re = Regex::new(r#"[\\/:*?"<>|]"#).unwrap();
-    re.replace_all(name, "_").to_string()
+    let clean: String = re
+        .replace_all(name, "_")
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_NAME_CHARS)
+        .collect();
+    clean.trim_end_matches([' ', '.']).trim_start().to_string()
 }
