@@ -14,9 +14,9 @@ import {
   type BoardState,
   type SharedSettings,
 } from './boardState';
-import { describeBoardError, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
+import { describeBoardError, isRefusal, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
 import { CookieSync } from './cookieSync';
-import { checkFolder, readCheckedFolder, type FolderCheck, type FolderDeps } from './folderCheck';
+import { agreementOf, checkFolder, readFolder, type FolderCheck, type FolderDeps } from './folderCheck';
 import { BoardApiError, type AccountView, type StorySettings, type StoryView } from './types';
 
 export const BOARD_STORE_KEY = 'nk_ttc_board';
@@ -25,6 +25,8 @@ export const REFRESH_MS = 10 * 60_000;
 
 const STORY_LOCK = 'Truyện đang nổi bảng qua server: bấm "Gỡ khỏi server" để đăng cách khác';
 const LAUNCH_LOCK = 'Đang đưa truyện lên server nổi bảng: đợi xong rồi mới đăng cách khác được';
+const MAYBE_LOCK = 'Truyện có thể đã ở trên server nổi bảng: đợi server trả lời rồi mới đăng cách khác được';
+const CHANGED = 'Folder, cài đặt hay số chương trên server vừa thay đổi, hãy kiểm tra lại';
 const NO_KEY = 'Chưa có API key của server nổi bảng: nhập ở Cài đặt → Server nổi bảng.';
 const KEY_CHANGED = 'API key vừa đổi nên thao tác đã dừng: hãy xem lại danh sách truyện trên server.';
 const NOT_THERE = 'Truyện này không có trên server nổi bảng.';
@@ -55,7 +57,7 @@ export interface LaunchInput {
   account: string;
   initialBatch: number;
   perTurn: number;
-  /** Of the folder the user agreed to, from `check`. */
+  /** From the `check` the user agreed to. */
   digest: string;
 }
 
@@ -106,6 +108,8 @@ export class BoardEngine {
   private launching: number[] = [];
   /** The story whose folder is on its way. */
   private pushing: StoryView | null = null;
+  /** The settings on their way. */
+  private saving: { bookId: number; changes: Partial<StorySettings> } | null = null;
 
   private deps: BoardDeps;
   private cookies: CookieSync;
@@ -141,7 +145,8 @@ export class BoardEngine {
   /** Why this story must not be uploaded from this app; null when it may. */
   lockReason(bookId: number): string | null {
     if (this.launching.includes(bookId)) return LAUNCH_LOCK;
-    return this.storyOf(bookId) ? STORY_LOCK : null;
+    if (this.storyOf(bookId)) return STORY_LOCK;
+    return this.state.maybeOnServer.includes(bookId) ? MAYBE_LOCK : null;
   }
 
   start() {
@@ -188,10 +193,13 @@ export class BoardEngine {
     return this.cookies.run();
   }
 
-  /** Drop a story from this machine's copy, when the server cannot be asked to remove it. */
+  /**
+   * Drop a story from this machine's copy, when the server cannot be asked to remove it, or
+   * whether it has it.
+   */
   forget(bookId: number) {
     if (this.deps.apiKey() && !this.keyRefused) return;
-    if (!this.storyOf(bookId)) return;
+    this.settle(bookId);
     this.setLists(this.state.stories.filter((s) => s.ttcBookId !== bookId));
   }
 
@@ -207,7 +215,7 @@ export class BoardEngine {
 
   /**
    * Put a story on the server, with this machine's settings, and push its folder. It is locked
-   * from now on, and stays so once the server has it, also when the push then fails.
+   * from now on, and stays so once the server has it or may have it, whatever fails then.
    */
   launch({ bookId, title, account, initialBatch, perTurn, digest }: LaunchInput): Promise<void> {
     // Read now: these are what the folder was checked with, and its turn may come much later.
@@ -215,7 +223,7 @@ export class BoardEngine {
     this.launching.push(bookId);
     this.emit();
     return this.command(bookId, 'Đang đọc folder', async (key) => {
-      const folder = await readCheckedFolder(this.deps, bookId, digest);
+      const folder = await this.agreedFolder(key, bookId, digest, settings);
       await this.giveCookie(key, bookId, account);
       const input = { account, ttcBookId: bookId, title, settings };
       await this.pushFolder(key, await this.createStory(key, input, folder.originals.length), folder);
@@ -226,13 +234,13 @@ export class BoardEngine {
   }
 
   /**
-   * Give the server the folder the user agreed to. `sent` counts the texts it lacked, `total`
-   * the chapters of the folder.
+   * Give the server the folder the user agreed to (`digest` of `check`). `sent` counts the texts
+   * it lacked, `total` the chapters of the folder.
    */
   push(bookId: number, digest: string): Promise<{ sent: number; total: number }> {
     return this.command(bookId, 'Đang đọc folder', async (key) => {
-      const story = this.storyOnServer(bookId);
-      return this.pushFolder(key, story, await readCheckedFolder(this.deps, bookId, digest));
+      const folder = await this.agreedFolder(key, bookId, digest);
+      return this.pushFolder(key, this.storyOnServer(bookId), folder);
     });
   }
 
@@ -252,7 +260,12 @@ export class BoardEngine {
       const { id, settings } = this.storyOnServer(bookId);
       const changes = diffSettings(settings, edits);
       if (Object.keys(changes).length === 0) return;
-      this.setStory(await this.send(key, (client) => client.updateSettings(key, id, changes)));
+      this.saving = { bookId, changes };
+      try {
+        this.setStory(await this.send(key, (client) => client.updateSettings(key, id, changes)));
+      } finally {
+        this.saving = null;
+      }
     });
   }
 
@@ -271,16 +284,22 @@ export class BoardEngine {
   }
 
   /**
-   * Take a story off the server; its chapters on TTC stay. Edits that were not saved are undone:
-   * a normal upload must cut the folder like the chapters that are there.
+   * Take a story off the server; its chapters on TTC stay. Edits that were not saved are undone
+   * (`setLists`).
    */
   remove(bookId: number): Promise<void> {
     return this.command(bookId, 'Đang gỡ khỏi server', async (key) => {
-      const story = this.storyOnServer(bookId);
-      await this.send(key, (client) => client.removeStory(key, story.id));
-      // A refresh may have dropped it from the list already.
-      this.takeSettings(this.storyOf(bookId) ?? story);
-      this.setLists(this.state.stories.filter((s) => s.id !== story.id));
+      const { id } = this.storyOnServer(bookId);
+      try {
+        await this.send(key, (client) => client.removeStory(key, id));
+      } catch (e) {
+        if (!isRefusal(e) || e.code !== 'not_found') throw e;
+        // Removed elsewhere, or (with a list from before the key changed) another user's: ask which.
+        await this.refresh();
+        if (this.storyOf(bookId)) throw e;
+        return;
+      }
+      this.setLists(this.state.stories.filter((s) => s.id !== id));
     });
   }
 
@@ -330,9 +349,24 @@ export class BoardEngine {
     return story;
   }
 
+  /**
+   * Read the folder again, and make sure that what the user agreed to still holds.
+   *
+   * @param settings - those a new story will get; a story on the server is cut with its own
+   */
+  private async agreedFolder(key: string, bookId: number, digest: string, settings?: StorySettings) {
+    await this.currentLists();
+    const folder = await readFolder(this.deps, bookId);
+    this.assertKey(key);
+    const split = settings ?? this.storyOnServer(bookId).settings;
+    if (agreementOf(folder.digest, split, this.storyOf(bookId)) !== digest) {
+      throw new BoardApiError(0, 'check_again', CHANGED);
+    }
+    return folder;
+  }
+
   /** The server takes a story only of an account whose cookie works. */
   private async giveCookie(key: string, bookId: number, username: string) {
-    await this.currentLists();
     // A sync at work may be bringing this very cookie.
     await this.cookies.idle();
     const known = this.state.accounts.find((a) => a.username === username);
@@ -346,15 +380,19 @@ export class BoardEngine {
   private async createStory(key: string, input: CreateStoryInput, originals: number): Promise<StoryView> {
     const bookId = input.ttcBookId;
     this.setActivity({ bookId, text: 'Đang đưa truyện lên server' });
+    // Not left to `send`: what fails from here on was sent.
+    this.assertKey(key);
     let story: StoryView | undefined;
     try {
       story = await this.send(key, (client) => client.createStory(key, input));
     } catch (e) {
-      if (!(e instanceof BoardApiError) || e.code !== 'story_exists') throw e;
       // Put there from another machine, or by a launch whose answer was lost.
-      await this.refresh();
+      const exists = isRefusal(e) && e.code === 'story_exists';
+      if (isRefusal(e) && !exists) throw e;
+      // It was sent, so the server has the story or may have it: only the lists can tell.
+      await this.askAbout(bookId);
       story = this.storyOf(bookId);
-      if (!story || this.error) throw e;
+      if (!exists || !story || this.state.maybeOnServer.includes(bookId)) throw e;
       // The user agreed to a comparison made without it: that holds only if it is cut in the same
       // way and loses no chapter.
       const cutOtherwise = diffSettings(story.settings, pickSettings(input.settings, SPLIT_FIELDS));
@@ -363,8 +401,27 @@ export class BoardEngine {
       }
       return story;
     }
+    this.settle(bookId);
     this.setLists([...this.state.stories.filter((s) => s.ttcBookId !== bookId), story]);
     return story;
+  }
+
+  /**
+   * Ask for the lists because the server may have this story. Until an answer comes, from this
+   * or a later refresh, it is in `maybeOnServer`.
+   */
+  private async askAbout(bookId: number) {
+    this.settle(bookId);
+    this.state = { ...this.state, maybeOnServer: [...this.state.maybeOnServer, bookId] };
+    // An answer on its way was asked for before the story was sent: it does not count.
+    this.version++;
+    this.save();
+    await this.refresh();
+  }
+
+  /** It is known whether the server has this story. */
+  private settle(bookId: number) {
+    this.state = { ...this.state, maybeOnServer: this.state.maybeOnServer.filter((id) => id !== bookId) };
   }
 
   private async pushFolder(key: string, story: StoryView, folder: FolderManifest) {
@@ -373,13 +430,25 @@ export class BoardEngine {
     this.setActivity({ bookId, text: 'Đang đẩy chương' });
     this.pushing = story;
     try {
-      const answer = await this.send(key, (client) => client.push(key, id, folder.sourceMode, folder.originals));
-      this.state = { ...this.state, pushed: { ...this.state.pushed, [bookId]: folder.digest } };
+      const answer = await this.send(key, (client) => {
+        // Until the answer comes nobody knows which folder the server has.
+        this.setPushed(bookId, undefined);
+        this.save();
+        return client.push(key, id, folder.sourceMode, folder.originals);
+      });
+      this.setPushed(bookId, folder.digest);
       this.setStory(answer.story);
       return { sent: answer.sent, total: answer.total };
     } finally {
       this.pushing = null;
     }
+  }
+
+  private setPushed(bookId: number, digest: string | undefined) {
+    const pushed = { ...this.state.pushed };
+    if (digest === undefined) delete pushed[bookId];
+    else pushed[bookId] = digest;
+    this.state = { ...this.state, pushed };
   }
 
   // ─── Refresh ─────────────────────────────────────────────
@@ -430,6 +499,7 @@ export class BoardEngine {
       if (this.version !== version) return 'stale';
       this.error = null;
       this.keyRefused = false;
+      this.state = { ...this.state, maybeOnServer: [] };
       this.setLists(lists.stories, lists.accounts);
       this.refreshedAt = this.deps.now();
       this.emit();
@@ -492,20 +562,25 @@ export class BoardEngine {
    * - an answer of `overview` still on its way is dropped (`version`);
    * - the per-book settings take what the server changed. The stored `StoryView` is the base
    *   that tells an unsaved edit from an old value, so it must never be replaced elsewhere;
+   * - a story that is gone leaves the server's values in them, over edits that were not saved: a
+   *   normal upload must cut the folder like the chapters that are on TTC;
    * - what belongs to a story that is gone goes too: its pushed digest and its alert. New
    *   alerts wait for `raiseAlerts`.
    */
   private setLists(stories: StoryView[], accounts: AccountView[] = this.state.accounts) {
     const patches = stories.map((next) => {
       const bookId = next.ttcBookId;
-      return { bookId, patch: mirrorPatch(this.storyOf(bookId), next, sharedFromApp(this.deps.settingsFor(bookId))) };
+      const sent = this.saving?.bookId === bookId ? this.saving.changes : {};
+      const local = sharedFromApp(this.deps.settingsFor(bookId));
+      return { bookId, patch: mirrorPatch(this.storyOf(bookId), next, local, sent) };
     });
     for (const { bookId, patch } of patches) {
       if (Object.keys(patch).length > 0) this.deps.writeBookSettings(bookId, patch);
     }
 
-    const listed = new Set(stories.map((s) => String(s.ttcBookId)));
-    const pushed = Object.fromEntries(Object.entries(this.state.pushed).filter(([bookId]) => listed.has(bookId)));
+    const listed = new Set(stories.map((s) => s.ttcBookId));
+    for (const story of this.state.stories) if (!listed.has(story.ttcBookId)) this.takeSettings(story);
+    const pushed = Object.fromEntries(Object.entries(this.state.pushed).filter(([bookId]) => listed.has(Number(bookId))));
     this.version++;
     this.state = { ...this.state, stories, accounts, pushed };
     const holding = new Set(alertsOf(stories, accounts).map((a) => a.key));

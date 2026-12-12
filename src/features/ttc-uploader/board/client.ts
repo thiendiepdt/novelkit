@@ -17,6 +17,17 @@ function toApiError(e: unknown): BoardApiError {
   return new BoardApiError(0, 'unknown', e instanceof Error ? e.message : typeof e === 'string' ? e : 'Lỗi không rõ.');
 }
 
+/**
+ * The server read the request and said no, so it changed nothing. Not a lost or unreadable
+ * reply, nor a server in trouble (5xx): those prove nothing.
+ */
+export const isRefusal = (e: unknown): e is BoardApiError =>
+  e instanceof BoardApiError &&
+  e.status >= 400 &&
+  e.status < 500 &&
+  e.code !== 'network' &&
+  e.code !== 'bad_response';
+
 async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
   try {
     // Loaded on demand: the web build has no Tauri runtime to import.

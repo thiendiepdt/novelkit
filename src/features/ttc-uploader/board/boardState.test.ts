@@ -138,6 +138,13 @@ describe('mirrorPatch', () => {
     expect(mirrorPatch(story(), story({}, { maxWords: 2000 }), local({ maxWords: 1500 }))).toEqual({});
   });
 
+  it('leaves a field alone when the server only confirms what was sent: it was edited again since', () => {
+    const next = story({}, { maxWords: 1500, minWords: 900 });
+    expect(mirrorPatch(story(), next, local(), { maxWords: 1500 })).toEqual({ minWords: 900 });
+    // The server has another value than the one sent: not the answer to it.
+    expect(mirrorPatch(story(), next, local(), { maxWords: 1600 })).toEqual({ maxWords: 1500, minWords: 900 });
+  });
+
   it('never includes the pace, which only the server has', () => {
     const first = mirrorPatch(undefined, story({}, { perTurn: 5, initialBatch: 0 }), local());
     expect(Object.keys(first).sort()).toEqual([...SHARED_FIELDS].sort());
@@ -172,11 +179,16 @@ describe('alertsOf', () => {
 });
 
 describe('loadBoardState', () => {
-  const EMPTY = { stories: [], accounts: [], pushed: {}, alerted: [] };
+  const EMPTY = { stories: [], accounts: [], pushed: {}, alerted: [], maybeOnServer: [] };
 
   it('gives back what was saved', () => {
-    const state = { stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'] };
+    const state = { stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'], maybeOnServer: [9] };
     expect(loadBoardState(JSON.stringify(state))).toEqual(state);
+  });
+
+  it('reads a store of before `maybeOnServer`', () => {
+    const state = { stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'] };
+    expect(loadBoardState(JSON.stringify(state))).toEqual({ ...state, maybeOnServer: [] });
   });
 
   it.each([[null], ['not json'], ['null'], ['[]'], ['{"stories":5,"accounts":"x","pushed":[1],"alerted":{}}']])(
@@ -192,7 +204,14 @@ describe('loadBoardState', () => {
       accounts: [{}, account()],
       pushed: { 7: 'abc', 8: 1 },
       alerted: [1, 'story:1'],
+      maybeOnServer: ['7', 9, null],
     });
-    expect(loadBoardState(raw)).toEqual({ stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'] });
+    expect(loadBoardState(raw)).toEqual({
+      stories: [story()],
+      accounts: [account()],
+      pushed: { 7: 'abc' },
+      alerted: ['story:1'],
+      maybeOnServer: [9],
+    });
   });
 });

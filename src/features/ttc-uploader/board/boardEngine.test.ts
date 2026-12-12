@@ -318,7 +318,13 @@ describe('BoardEngine: the list of stories', () => {
     engine.subscribe(changes);
     await engine.refresh();
 
-    expect(world.state()).toEqual({ stories: world.server.stories, accounts: world.server.accounts, pushed: {}, alerted: [] });
+    expect(world.state()).toEqual({
+      stories: world.server.stories,
+      accounts: world.server.accounts,
+      pushed: {},
+      alerted: [],
+      maybeOnServer: [],
+    });
     expect(world.writeBookSettings.mock.calls).toEqual([
       [7, shared({ maxWords: 2000, chapterPrice: 90 })],
       [8, shared()],
@@ -931,7 +937,8 @@ describe('BoardEngine.forget', () => {
 
 // ─── Commands ──────────────────────────────────────────────
 
-const CHANGED = 'Folder vừa thay đổi, hãy kiểm tra lại';
+const CHANGED = 'Folder, cài đặt hay số chương trên server vừa thay đổi, hãy kiểm tra lại';
+const MAYBE = 'Truyện có thể đã ở trên server nổi bảng: đợi server trả lời rồi mới đăng cách khác được';
 
 /** An app that knows story 7 (and 8) on the server, with the account `u` logged in there. */
 async function withStory(patch: Partial<StoryView> = {}, settings: Partial<StorySettings> = {}) {
@@ -958,6 +965,9 @@ async function confirmed(engine: BoardEngine, bookId = 7) {
   if (result.kind !== 'ready') throw new Error(`not ready: ${JSON.stringify(result)}`);
   return result.digest;
 }
+
+/** The digest of the folder alone, as it is remembered after a push. */
+const folderDigest = (world: ReturnType<typeof makeWorld>) => readManifest(world.files, DEFAULT_SETTINGS.ttcUploader).digest;
 
 const plan = (digest: string, bookId = 7) => ({ bookId, title: `Tên ${bookId}`, account: 'u', initialBatch: 50, perTurn: 2, digest });
 
@@ -1051,6 +1061,18 @@ describe('BoardEngine.check', () => {
     expect(await engine.check(7, 'u')).toMatchObject({ overwrite: { from: 2, to: 5 } });
   });
 
+  it('counts only the chapters the server has something for: those after the folder stay', async () => {
+    const { world, engine } = await withStory();
+    world.ttc = posted(folder(9));
+    world.files = folder(4, { 2: 'Chương 2: Tên mới' });
+    expect(await engine.check(7, 'u')).toMatchObject({ newCount: 0, overwrite: { from: 2, to: 4 } });
+
+    // TTC numbers from 0: chapter 5 of the folder differs, but the server stops at the last number, 4.
+    world.ttc = posted(folder(5)).map((c) => ({ ...c, chapterNumber: c.chapterNumber - 1 }));
+    world.files = folder(5, { 5: 'Chương 5: Tên mới' });
+    expect(await engine.check(7, 'u')).toMatchObject({ kind: 'ready', overwrite: null });
+  });
+
   it('tells when the server would lose chapters', async () => {
     const { engine } = await withStory({ originalsTotal: 10 });
     expect(await engine.check(7, 'u')).toMatchObject({ kind: 'ready', originals: 6, overwrite: null, shrink: { from: 10, to: 6 } });
@@ -1098,7 +1120,7 @@ describe('BoardEngine.launch', () => {
     expect(world.push.mock.calls).toEqual([['me:secret-key', 107, 'headings', readManifest(world.files, DEFAULT_SETTINGS.ttcUploader).originals]]);
     expect(engine.storyOf(7)).toMatchObject({ title: 'Tên 7', settings, originalsTotal: 6 });
     expect(engine.lockReason(7)).toBe(LOCKED);
-    expect(world.state()).toMatchObject({ stories: [{ ttcBookId: 7, originalsTotal: 6 }], pushed: { 7: digest } });
+    expect(world.state()).toMatchObject({ stories: [{ ttcBookId: 7, originalsTotal: 6 }], pushed: { 7: folderDigest(world) } });
     expect(engine.getSnapshot().activity).toBeNull();
     expect(await engine.check(7, 'u')).toEqual({ kind: 'same', originals: 6 });
   });
@@ -1159,12 +1181,17 @@ describe('BoardEngine.launch', () => {
     expect(engine.getSnapshot()).toMatchObject({ activity: null, accounts: [] });
   });
 
-  it('stops when the server refuses the story', async () => {
+  it.each([
+    [400, 'not_owner'],
+    [401, 'unauthorized'],
+    [404, 'not_found'],
+    [409, 'needs_login'],
+  ])('unlocks at once when the server refuses the story: %i %s', async (status, code) => {
     const { world, engine } = await withoutStory();
     const digest = await confirmed(engine);
     world.overview.mockClear();
-    world.createStory.mockRejectedValueOnce(new BoardApiError(409, 'needs_login', 'Cookie TTC của tài khoản này đã hết hạn'));
-    await expect(engine.launch(plan(digest))).rejects.toThrow('đã hết hạn');
+    world.createStory.mockRejectedValueOnce(new BoardApiError(status, code, 'Không được'));
+    await expect(engine.launch(plan(digest))).rejects.toThrow('Không được');
     expect(world.overview).not.toHaveBeenCalled();
     expect(world.push).not.toHaveBeenCalled();
     expect(engine.lockReason(7)).toBeNull();
@@ -1217,8 +1244,8 @@ describe('BoardEngine.launch', () => {
     await settle();
     expect(locked).not.toContain(false);
 
-    creating.reject(network());
-    await expect(first).rejects.toThrow(network().message);
+    creating.reject(new BoardApiError(400, 'not_owner', 'Truyện không thuộc tài khoản này'));
+    await expect(first).rejects.toThrow('không thuộc tài khoản này');
     expect(engine.lockReason(7)).toBeNull();
     expect(locked.at(-1)).toBe(false);
     await second;
@@ -1233,8 +1260,8 @@ describe('BoardEngine.launch', () => {
     expect(engine.lockReason(7)).toBe(LOCKED);
     expect(world.state()).toMatchObject({ stories: [{ ttcBookId: 7 }], pushed: {} });
 
-    expect(await engine.push(7, digest)).toEqual({ sent: 2, total: 6 });
-    expect(world.state().pushed).toEqual({ 7: digest });
+    expect(await engine.push(7, await confirmed(engine))).toEqual({ sent: 2, total: 6 });
+    expect(world.state().pushed).toEqual({ 7: folderDigest(world) });
   });
 
   it('goes on with a story the server already has', async () => {
@@ -1248,7 +1275,7 @@ describe('BoardEngine.launch', () => {
     await engine.launch(plan(digest));
     expect(world.push).toHaveBeenCalledTimes(1);
     expect(engine.storyOf(7)).toMatchObject({ id: 107, originalsTotal: 6 });
-    expect(world.state().pushed).toEqual({ 7: digest });
+    expect(world.state()).toMatchObject({ pushed: { 7: folderDigest(world) }, maybeOnServer: [] });
   });
 
   it.each<[string, Partial<StoryView>, Partial<StorySettings>]>([
@@ -1271,14 +1298,17 @@ describe('BoardEngine.launch', () => {
     world.overview.mockRejectedValueOnce(network());
     await expect(engine.launch(plan(digest))).rejects.toThrow('Truyện này đã được đưa lên');
     expect(world.push).not.toHaveBeenCalled();
-    expect(engine.lockReason(7)).toBeNull();
+    // The server just said that it has the story.
+    expect(engine.lockReason(7)).toBe(MAYBE);
 
     // What was known of it before does not do: it may have changed there.
     world.server.stories = [story(7)];
     await engine.refresh();
+    expect(engine.lockReason(7)).toBe(LOCKED);
+    const again = await confirmed(engine);
     world.createStory.mockRejectedValueOnce(exists());
     world.overview.mockRejectedValueOnce(network());
-    await expect(engine.launch(plan(digest))).rejects.toThrow('Truyện này đã được đưa lên');
+    await expect(engine.launch(plan(again))).rejects.toThrow('Truyện này đã được đưa lên');
     expect(world.push).not.toHaveBeenCalled();
   });
 
@@ -1289,6 +1319,36 @@ describe('BoardEngine.launch', () => {
     await expect(engine.launch(plan(digest))).rejects.toThrow(CHANGED);
     expect(world.sent()).toEqual([]);
     expect(engine.lockReason(7)).toBeNull();
+  });
+
+  it('sends nothing when the cut is not the one that was compared', async () => {
+    const { world, engine } = await withoutStory([]);
+    const comparing = deferred<TtcChapter[]>();
+    world.fetchRemote.mockReturnValueOnce(comparing.promise);
+    const checking = confirmed(engine);
+    await settle();
+    world.edit(7, { maxWords: 1500 });
+    comparing.resolve([]);
+    const digest = await checking;
+    await expect(engine.launch(plan(digest))).rejects.toThrow(CHANGED);
+    expect(world.sent()).toEqual([]);
+    expect(engine.lockReason(7)).toBeNull();
+
+    // A price changes no chapter that is on TTC.
+    const again = await confirmed(engine);
+    world.edit(7, {}, { chapterPrice: 90 });
+    await engine.launch(plan(again));
+    expect(world.createStory.mock.calls[0][1].settings).toMatchObject({ maxWords: 1500, chapterPrice: 90 });
+  });
+
+  it('sends nothing when the story turned up on the server after the check', async () => {
+    const { world, engine } = await withoutStory([]);
+    const digest = await confirmed(engine);
+    world.server.stories = [story(7)];
+    await engine.refresh();
+    await expect(engine.launch(plan(digest))).rejects.toThrow(CHANGED);
+    expect(world.sent()).toEqual([]);
+    expect(engine.lockReason(7)).toBe(LOCKED);
   });
 
   it('says what it is doing', async () => {
@@ -1315,6 +1375,184 @@ describe('BoardEngine.launch', () => {
   });
 });
 
+describe('BoardEngine.launch: a story that may be on the server', () => {
+  const unclear: [string, BoardApiError][] = [
+    ['no connection, or a timeout', network()],
+    ['a reply that was lost', new BoardApiError(201, 'network', 'x')],
+    ['a refusal that was lost', new BoardApiError(409, 'network', 'x')],
+    ['a reply that cannot be read', new BoardApiError(200, 'bad_response', 'x')],
+    ['a server in trouble', new BoardApiError(502, 'ttc_unavailable', 'x')],
+    ['a failure of no known kind', new BoardApiError(0, 'unknown', 'x')],
+  ];
+
+  it.each(unclear)('asks the lists while it is locked, after %s', async (_name, failure) => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    const locked: boolean[] = [];
+    engine.subscribe(() => locked.push(engine.lockReason(7) !== null));
+    world.createStory.mockImplementationOnce(async () => {
+      world.server.stories = [story(7)];
+      throw failure;
+    });
+    await expect(engine.launch(plan(digest))).rejects.toThrow(failure.message);
+    expect(engine.lockReason(7)).toBe(LOCKED);
+    expect(locked).not.toContain(false);
+    expect(world.push).not.toHaveBeenCalled();
+    expect(world.state().maybeOnServer).toEqual([]);
+  });
+
+  it('ends only once the lists were asked', async () => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    const asked = deferred<{ stories: StoryView[]; accounts: AccountView[] }>();
+    world.createStory.mockRejectedValueOnce(network());
+    world.overview.mockReturnValueOnce(asked.promise);
+    let ended = false;
+    const launched = engine.launch(plan(digest)).catch(() => (ended = true));
+    await settle();
+    expect(ended).toBe(false);
+    expect(engine.lockReason(7)).toContain('Đang đưa truyện lên server');
+    asked.resolve({ stories: [story(7)], accounts: [account()] });
+    await launched;
+    expect(engine.lockReason(7)).toBe(LOCKED);
+  });
+
+  it('keeps every story that waits for an answer', async () => {
+    const { world, engine } = await withoutStory();
+    const plans = [plan(await confirmed(engine)), plan(await confirmed(engine, 8), 8)];
+    world.createStory.mockRejectedValue(network());
+    world.overview.mockRejectedValue(network());
+    for (const each of plans) await expect(engine.launch(each)).rejects.toThrow(network().message);
+    expect(world.state().maybeOnServer).toEqual([7, 8]);
+  });
+
+  it('is not locked when the key changed before the story was sent', async () => {
+    const { world, engine } = await withoutStory([account(), account({ username: 'v' })]);
+    const digest = await confirmed(engine);
+    // A cookie on its way holds the launch back.
+    const cookie = deferred<AccountView>();
+    world.syncAccount.mockReturnValueOnce(cookie.promise);
+    world.logins = [login(2000, { username: 'v' })];
+    const synced = engine.accountsChanged();
+    const launched = expect(engine.launch(plan(digest))).rejects.toThrow('API key vừa đổi');
+    await settle();
+    world.key = 'other:key';
+    engine.keyChanged();
+    await settle();
+    world.overview.mockRejectedValue(network());
+    cookie.resolve(account({ username: 'v', loggedInAt: 2000 }));
+    await Promise.all([synced, launched]);
+    expect(world.createStory).not.toHaveBeenCalled();
+    expect(engine.lockReason(7)).toBeNull();
+  });
+
+  it('is unlocked when the lists say that it is not there', async () => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    world.createStory.mockRejectedValueOnce(network());
+    await expect(engine.launch(plan(digest))).rejects.toThrow(network().message);
+    expect(engine.lockReason(7)).toBeNull();
+  });
+
+  it.each(unclear)('stays locked until the lists can be read, also after a restart: %s', async (_name, failure) => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    world.createStory.mockRejectedValueOnce(failure);
+    world.overview.mockRejectedValue(network());
+    await expect(engine.launch(plan(digest))).rejects.toThrow(failure.message);
+    expect(engine.lockReason(7)).toBe(MAYBE);
+    expect(engine.lockReason(8)).toBeNull();
+    engine.stop();
+
+    const restarted = world.start();
+    expect(restarted.lockReason(7)).toBe(MAYBE);
+    await restarted.refresh();
+    expect(restarted.lockReason(7)).toBe(MAYBE);
+    world.overview.mockImplementation(async () => structuredClone(world.server));
+    await restarted.refresh();
+    expect(restarted.lockReason(7)).toBeNull();
+    expect(world.state().maybeOnServer).toEqual([]);
+  });
+
+  it('does not believe a list that was asked for before the story was sent', async () => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    const creating = deferred<StoryView>();
+    world.createStory.mockReturnValueOnce(creating.promise);
+    const launched = expect(engine.launch(plan(digest))).rejects.toThrow(network().message);
+    await settle();
+    const early = deferred<{ stories: StoryView[]; accounts: AccountView[] }>();
+    world.overview.mockReturnValueOnce(early.promise).mockRejectedValue(network());
+    void engine.refresh();
+    creating.reject(network());
+    await settle();
+    early.resolve({ stories: [], accounts: [account()] });
+    await launched;
+    expect(engine.lockReason(7)).toBe(MAYBE);
+  });
+
+  it('stays locked when the key goes away before the answer', async () => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    const creating = deferred<StoryView>();
+    world.createStory.mockReturnValueOnce(creating.promise);
+    const launched = expect(engine.launch(plan(digest))).rejects.toThrow('API key vừa đổi');
+    await settle();
+    world.key = '';
+    engine.keyChanged();
+    world.server.stories = [story(7)];
+    creating.resolve(story(7));
+    await launched;
+    expect(engine.lockReason(7)).toBe(MAYBE);
+
+    // Another key of the same user.
+    world.key = 'me:new-key';
+    engine.keyChanged();
+    expect(engine.lockReason(7)).toBe(MAYBE);
+    await settle();
+    expect(engine.lockReason(7)).toBe(LOCKED);
+    expect(world.state().maybeOnServer).toEqual([]);
+  });
+
+  it('stays locked when the app stops before the answer', async () => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    const creating = deferred<StoryView>();
+    world.createStory.mockReturnValueOnce(creating.promise);
+    const launched = expect(engine.launch(plan(digest))).rejects.toThrow(network().message);
+    await settle();
+    engine.stop();
+    creating.reject(network());
+    await launched;
+    expect(world.start().lockReason(7)).toBe(MAYBE);
+  });
+
+  it('is settled by a launch that works: removing the story then unlocks it', async () => {
+    const { world, engine } = await withoutStory();
+    const digest = await confirmed(engine);
+    world.createStory.mockRejectedValueOnce(network());
+    world.overview.mockRejectedValue(network());
+    await expect(engine.launch(plan(digest))).rejects.toThrow(network().message);
+    await engine.launch(plan(digest));
+    expect(engine.lockReason(7)).toBe(LOCKED);
+    await engine.remove(7);
+    expect(engine.lockReason(7)).toBeNull();
+  });
+
+  it('can be forgotten when the server cannot be asked', async () => {
+    const world = makeWorld({ maybeOnServer: [7, 8] });
+    const engine = world.start();
+    engine.forget(7);
+    expect(engine.lockReason(7)).toBe(MAYBE);
+    world.key = '';
+    engine.keyChanged();
+    engine.forget(7);
+    expect(engine.lockReason(7)).toBeNull();
+    expect(engine.lockReason(8)).toBe(MAYBE);
+    expect(world.state().maybeOnServer).toEqual([8]);
+  });
+});
+
 describe('BoardEngine.push', () => {
   it('sends the originals, remembers the folder and takes the answer', async () => {
     const { world, engine } = await withStory({ originalsTotal: 5 });
@@ -1323,12 +1561,12 @@ describe('BoardEngine.push', () => {
     expect(world.push.mock.calls[0].slice(0, 3)).toEqual(['me:secret-key', 107, 'headings']);
     expect(world.push.mock.calls[0][3]).toHaveLength(6);
     expect(engine.storyOf(7)?.originalsTotal).toBe(6);
-    expect(world.state()).toMatchObject({ stories: [{ originalsTotal: 6 }, {}], pushed: { 7: digest } });
+    const first = folderDigest(world);
+    expect(world.state()).toMatchObject({ stories: [{ originalsTotal: 6 }, {}], pushed: { 7: first } });
 
     world.files = folder(3);
-    const other = await confirmed(engine, 8);
-    await engine.push(8, other);
-    expect(world.state().pushed).toEqual({ 7: digest, 8: other });
+    await engine.push(8, await confirmed(engine, 8));
+    expect(world.state().pushed).toEqual({ 7: first, 8: folderDigest(world) });
   });
 
   it('sends nothing when the folder changed, or cannot be read any more', async () => {
@@ -1342,13 +1580,60 @@ describe('BoardEngine.push', () => {
     expect(world.state().pushed).toEqual({});
   });
 
-  it('forgets nothing and remembers nothing when the server refuses', async () => {
+  it('sends nothing when the server got more chapters, or another cut, after the check', async () => {
+    const { world, engine } = await withStory({ originalsTotal: 6 });
+    for (const now of [story(7, { originalsTotal: 10 }), story(7, { originalsTotal: 10 }, { maxWords: 2000 })]) {
+      const digest = await confirmed(engine);
+      world.server.stories = [now];
+      await engine.refresh();
+      await expect(engine.push(7, digest)).rejects.toThrow(CHANGED);
+    }
+    expect(world.sent()).toEqual([]);
+    await engine.push(7, await confirmed(engine));
+    expect(world.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for the list first when the check had to do with the one of an earlier run', async () => {
+    const world = makeWorld({ stories: [story(7, { originalsTotal: 6 })], accounts: [account()] });
+    world.server.stories = [story(7, { originalsTotal: 10 })];
+    world.overview.mockRejectedValueOnce(network());
+    const engine = world.start();
+    const digest = await confirmed(engine);
+    await expect(engine.push(7, digest)).rejects.toThrow(CHANGED);
+    expect(world.sent()).toEqual([]);
+  });
+
+  it('is not stopped by an edit that was not saved: the server does not have it', async () => {
     const { world, engine } = await withStory();
     const digest = await confirmed(engine);
+    world.edit(7, { maxWords: 1500 });
+    await engine.push(7, digest);
+    expect(world.push).toHaveBeenCalledTimes(1);
+  });
+
+  it('no longer knows what the server has when a push got no answer', async () => {
+    const { world, engine } = await withStory();
+    await engine.push(7, await confirmed(engine));
+    const before = world.files;
+    world.files = folder(6, { 3: 'Chương 3: Khác' });
+    const digest = await confirmed(engine);
+    // The server took the new folder; only the answer was lost.
     world.push.mockRejectedValueOnce(network());
     await expect(engine.push(7, digest)).rejects.toThrow(network().message);
     expect(world.state().pushed).toEqual({});
     expect(engine.getSnapshot().activity).toBeNull();
+
+    // So the folder of the first push is not what the server has.
+    world.files = before;
+    expect(await engine.check(7, 'u')).toMatchObject({ kind: 'ready' });
+  });
+
+  it('forgets the last folder only when something was sent', async () => {
+    const { world, engine } = await withStory();
+    await engine.push(7, await confirmed(engine));
+    const pushed = { 7: folderDigest(world) };
+    await expect(engine.push(7, 'x')).rejects.toThrow(CHANGED);
+    expect(world.state().pushed).toEqual(pushed);
   });
 });
 
@@ -1396,6 +1681,64 @@ describe('BoardEngine: settings of a story', () => {
     await Promise.all([paused, saved]);
     expect(world.updateSettings.mock.calls).toEqual([['me:secret-key', 107, { maxWords: 1500 }]]);
     expect(world.settingsFor(7).splitter).toMatchObject({ maxWords: 15, minWords: 900 });
+  });
+
+  it('keeps an edit that was put back before the answer came', async () => {
+    const { world, engine } = await withStory();
+    world.edit(7, { maxWords: 1500, minWords: 900 });
+    const saving = deferred<StoryView>();
+    world.updateSettings.mockReturnValueOnce(saving.promise);
+    const saved = engine.saveSettings(7);
+    await settle();
+    world.edit(7, { maxWords: 1700 });
+    // A refresh may bring the new value before the answer does.
+    world.server.stories = [story(7, {}, { maxWords: 1500, minWords: 900, chapterPrice: 90 }), story(8)];
+    await engine.refresh();
+    expect(world.settingsFor(7).splitter.maxWords).toBe(1700);
+    saving.resolve(world.server.stories[0]);
+    await saved;
+    expect(world.settingsFor(7).splitter).toMatchObject({ maxWords: 1700, minWords: 900 });
+    expect(world.settingsFor(7).ttcUploader.chapterPrice).toBe(90);
+    // Not saved: the next press sends it.
+    await engine.saveSettings(7);
+    expect(world.updateSettings.mock.calls[1]).toEqual(['me:secret-key', 107, { maxWords: 1700 }]);
+  });
+
+  it('still follows the server on another story while settings are on their way', async () => {
+    const { world, engine } = await withStory();
+    world.edit(7, { maxWords: 1500 });
+    const saving = deferred<StoryView>();
+    world.updateSettings.mockReturnValueOnce(saving.promise);
+    const saved = engine.saveSettings(7);
+    await settle();
+    world.server.stories = [story(7), story(8, {}, { maxWords: 1500 })];
+    await engine.refresh();
+    expect(world.settingsFor(8).splitter.maxWords).toBe(1500);
+    saving.resolve(story(7, {}, { maxWords: 1500 }));
+    await saved;
+  });
+
+  it('keeps it also when the answer is the first to bring the new value', async () => {
+    const { world, engine } = await withStory();
+    world.edit(7, { maxWords: 1500 });
+    const saving = deferred<StoryView>();
+    world.updateSettings.mockReturnValueOnce(saving.promise);
+    const saved = engine.saveSettings(7);
+    await settle();
+    world.edit(7, { maxWords: 1700 });
+    saving.resolve(story(7, {}, { maxWords: 1500 }));
+    await saved;
+    expect(engine.storyOf(7)?.settings.maxWords).toBe(1500);
+    expect(world.settingsFor(7).splitter.maxWords).toBe(1700);
+
+    // From then on a change made on the web is followed again.
+    world.edit(7, { maxWords: 1500 });
+    world.server.stories = [story(7, {}, { maxWords: 2000 }), story(8)];
+    await engine.refresh();
+    expect(world.settingsFor(7).splitter.maxWords).toBe(2000);
+    world.server.stories = [story(7, {}, { maxWords: 1500 }), story(8)];
+    await engine.refresh();
+    expect(world.settingsFor(7).splitter.maxWords).toBe(1500);
   });
 
   it('undoes the edits', async () => {
@@ -1460,18 +1803,62 @@ describe('BoardEngine: pause, resume and remove', () => {
     expect(engine.getSnapshot().stories.map((s) => s.ttcBookId)).toEqual([8]);
   });
 
+  it('removes a story that the server has no more', async () => {
+    const { world, engine } = await withStory({}, { maxWords: 2000 });
+    world.edit(7, { maxWords: 1500 });
+    world.server.stories = [story(8)];
+    const gone = new BoardApiError(404, 'not_found', 'Không tìm thấy truyện');
+    world.removeStory.mockRejectedValueOnce(gone).mockRejectedValueOnce(gone);
+
+    // Without a list to confirm it, the story may be one of another user: it stays.
+    world.overview.mockRejectedValueOnce(network());
+    await expect(engine.remove(7)).rejects.toThrow('Không tìm thấy truyện');
+    expect(engine.lockReason(7)).toBe(LOCKED);
+    expect(world.settingsFor(7).splitter.maxWords).toBe(1500);
+
+    await engine.remove(7);
+    expect(engine.lockReason(7)).toBeNull();
+    expect(world.settingsFor(7).splitter.maxWords).toBe(2000);
+  });
+
+  it.each<[string, (world: ReturnType<typeof makeWorld>, engine: BoardEngine) => Promise<unknown>]>([
+    ['removed on the web', (_, engine) => engine.refresh()],
+    ['removed on the web while the app was closed', (world, engine) => (engine.stop(), world.start().refresh())],
+    ['forgotten', async (world, engine) => {
+      world.key = '';
+      engine.keyChanged();
+      engine.forget(7);
+    }],
+    ['of another user than the new key', async (world, engine) => {
+      world.key = 'other:key';
+      engine.keyChanged();
+      await settle();
+    }],
+  ])('undoes the edits of a story that leaves the lists: %s', async (_name, leave) => {
+    const { world, engine } = await withStory({}, { maxWords: 2000, skipChapters: 3 });
+    world.edit(7, { maxWords: 1500 }, { skipChapters: 0, folderPath: 'D:/truyen/7' });
+    world.edit(8, { maxWords: 1234 });
+    world.server.stories = [story(8)];
+    await leave(world, engine);
+    expect(world.state().stories.map((s) => s.ttcBookId)).toEqual([8]);
+    expect(world.settingsFor(7).splitter.maxWords).toBe(2000);
+    expect(world.settingsFor(7).ttcUploader).toMatchObject({ skipChapters: 3, folderPath: 'D:/truyen/7' });
+    expect(world.settingsFor(8).splitter.maxWords).toBe(1234);
+  });
+
   it('changes nothing here when the server does not remove it', async () => {
     const { world, engine } = await withStory();
-    const digest = await confirmed(engine);
-    await engine.push(7, digest);
+    await engine.push(7, await confirmed(engine));
     world.edit(7, { maxWords: 1500 });
     world.writeBookSettings.mockClear();
     world.removeStory.mockRejectedValueOnce(network());
+    world.overview.mockClear();
     await expect(engine.remove(7)).rejects.toThrow(network().message);
+    expect(world.overview).not.toHaveBeenCalled();
     expect(engine.lockReason(7)).toBe(LOCKED);
     expect(world.writeBookSettings).not.toHaveBeenCalled();
     expect(world.settingsFor(7).splitter.maxWords).toBe(1500);
-    expect(world.state().pushed).toEqual({ 7: digest });
+    expect(world.state().pushed).toEqual({ 7: folderDigest(world) });
   });
 });
 
@@ -1503,7 +1890,7 @@ describe('BoardEngine: commands', () => {
     await expect(pushed7).rejects.toThrow(network().message);
     await Promise.all([pushed8, paused]);
     expect(world.push.mock.calls.map((call) => call[1])).toEqual([107, 108]);
-    expect(world.state().pushed).toEqual({ 8: digests[1] });
+    expect(world.state().pushed).toEqual({ 8: folderDigest(world) });
     expect(engine.storyOf(7)?.status).toBe('paused');
   });
 
@@ -1526,11 +1913,9 @@ describe('BoardEngine: commands', () => {
   });
 
   it.each(commands)('%s: an answer for a key that was replaced is not written', async (name, run) => {
-    const { world, engine } = await withStory();
-    const digest = await confirmed(engine);
-    if (name === 'launch') world.server.stories = [];
-    await engine.refresh();
+    const { world, engine } = await (name === 'launch' ? withoutStory() : withStory());
     world.edit(7, { minWords: 10 });
+    const digest = await confirmed(engine);
 
     // The server works for the old key; meanwhile the new user's lists come in.
     const calls = [world.createStory, world.push, world.updateSettings, world.storyAction, world.removeStory];
@@ -1580,7 +1965,9 @@ describe('BoardEngine: commands', () => {
     const refused = expect(run(engine, digest)).rejects.toThrow('API key vừa đổi');
     await settle();
     world.key = 'other:key';
+    world.server.stories = [];
     engine.keyChanged();
+    await settle();
     reading.resolve(world.files);
     await refused;
     expect(world.sent()).toEqual([]);

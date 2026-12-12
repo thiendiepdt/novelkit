@@ -5,9 +5,9 @@ import type { ChapterParser } from '../utils/chapterParser';
 import { parseOptionsFromSettings, type LocalParseOptions } from '../utils/localChapters';
 import type { FolderManifest } from '../utils/originals';
 import { compareChapters } from '../utils/syncCompare';
-import { SPLIT_FIELDS, pickSettings } from './boardState';
+import { SPLIT_FIELDS, pickSettings, sharedFromApp, type SplitSettings } from './boardState';
 import { describeBoardError } from './client';
-import { BoardApiError, type StoryView } from './types';
+import type { StoryView } from './types';
 
 export type FolderCheck =
   | { kind: 'invalid'; reason: string }
@@ -15,6 +15,7 @@ export type FolderCheck =
   | { kind: 'same'; originals: number }
   | {
       kind: 'ready';
+      /** Stands for all the user agrees to, see `agreementOf`: for `launch` and `push`. */
       digest: string;
       originals: number;
       newCount: number;
@@ -57,13 +58,22 @@ async function readFiles(deps: FolderDeps, bookId: number): Promise<ChapterFile[
 const cut = <T>(work: () => Promise<T>) => orFolderError('Lỗi tách chương', work);
 
 /**
+ * All that the answer of `checkFolder` depends on here: the folder (`folderDigest`), how it is cut,
+ * and what the server has of the story (undefined: not there). As long as it is the same, the
+ * user's "go on" holds.
+ */
+export function agreementOf(folderDigest: string, split: SplitSettings, story: StoryView | undefined): string {
+  return JSON.stringify([folderDigest, SPLIT_FIELDS.map((field) => split[field]), story ? story.originalsTotal : null]);
+}
+
+/**
  * What a push of the folder would do, for the user to agree to; sends nothing.
  *
  * The server cuts the originals with the settings IT has and overwrites what differs on TTC, so a
  * story it has (`story`) is compared with those, not with the ones being edited here. How the
  * folder is read (sorting, title line) is known to this machine only.
  *
- * @param pushed - digest of the folder this machine pushed last
+ * @param pushed - digest of the folder (of that alone) this machine pushed last
  */
 export async function checkFolder(
   deps: FolderDeps,
@@ -71,31 +81,28 @@ export async function checkFolder(
 ): Promise<FolderCheck> {
   try {
     const files = await readFiles(deps, bookId);
-    const opts: LocalParseOptions = {
-      ...parseOptionsFromSettings(deps.settingsFor(bookId)),
-      ...(story && pickSettings(story.settings, SPLIT_FIELDS)),
-    };
+    const settings = deps.settingsFor(bookId);
+    const split = pickSettings(story ? story.settings : sharedFromApp(settings), SPLIT_FIELDS);
+    const opts: LocalParseOptions = { ...parseOptionsFromSettings(settings), ...split };
     const { digest, count } = await cut(() => deps.parser().manifestInfo(files, opts));
     if (count === 0) throw new FolderError('Không tách được chương nào từ folder');
     if (story && digest === pushed && count === story.originalsTotal) return { kind: 'same', originals: count };
 
     const local = await cut(() => deps.parser().allChapters(files, opts));
     const remote = await orFolderError('Không tải được danh sách chương trên TTC', () => deps.fetchRemote(bookId, account));
-    const { rows, newCount } = compareChapters(local, remote);
+    const { rows, newCount, maxLocalIndex } = compareChapters(local, remote);
     const first = rows.find((row) => row.status === 'changed');
+    // Where the server stops (`decideTurn` in its shared/sync/turn.ts): chapters after the folder stay.
+    const to = first ? Math.min(remote[remote.length - 1].chapterNumber, maxLocalIndex) : 0;
     return {
       kind: 'ready',
-      digest,
+      digest: agreementOf(digest, split, story),
       originals: count,
       newCount,
-      overwrite: first?.remote
-        ? {
-            from: first.local.index,
-            to: remote[remote.length - 1].chapterNumber,
-            local: first.local.title,
-            remote: first.remote.title,
-          }
-        : null,
+      overwrite:
+        first?.remote && first.local.index <= to
+          ? { from: first.local.index, to, local: first.local.title, remote: first.remote.title }
+          : null,
       shrink: story && count < story.originalsTotal ? { from: story.originalsTotal, to: count } : null,
     };
   } catch (e) {
@@ -104,11 +111,9 @@ export async function checkFolder(
   }
 }
 
-/** Read the folder again to push it; throws unless it is still the one the user agreed to. */
-export async function readCheckedFolder(deps: FolderDeps, bookId: number, digest: string): Promise<FolderManifest> {
+/** The originals of the folder, to push them. */
+export async function readFolder(deps: FolderDeps, bookId: number): Promise<FolderManifest> {
   const files = await readFiles(deps, bookId);
   const opts = parseOptionsFromSettings(deps.settingsFor(bookId));
-  const folder = await cut(() => deps.parser().manifest(files, opts));
-  if (folder.digest !== digest) throw new BoardApiError(0, 'folder_changed', 'Folder vừa thay đổi, hãy kiểm tra lại');
-  return folder;
+  return cut(() => deps.parser().manifest(files, opts));
 }

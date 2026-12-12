@@ -1,6 +1,6 @@
 import type { TtcAccountInfo } from '../types';
-import type { BoardClient } from './client';
-import { BoardApiError, type AccountView } from './types';
+import { isRefusal, type BoardClient } from './client';
+import type { AccountView } from './types';
 
 /** Whether the server should get this machine's cookie of an account it already has. */
 function wantsCookie(server: AccountView, local: TtcAccountInfo): boolean {
@@ -9,17 +9,8 @@ function wantsCookie(server: AccountView, local: TtcAccountInfo): boolean {
   return server.status === 'needs_login' || (local.loggedInAt !== null && local.loggedInAt > server.loggedInAt);
 }
 
-/**
- * The server judged the cookie and said no. Not a lost or unreadable reply, nor a server in
- * trouble (5xx), nor a refused key (401): then nobody looked at the cookie.
- */
-const isRefusal = (e: unknown) =>
-  e instanceof BoardApiError &&
-  e.status >= 400 &&
-  e.status < 500 &&
-  e.status !== 401 &&
-  e.code !== 'network' &&
-  e.code !== 'bad_response';
+/** The server judged the cookie and said no. With a refused key (401) nobody looked at it. */
+const isCookieRefusal = (e: unknown) => isRefusal(e) && e.status !== 401;
 
 export interface CookieSyncDeps {
   /** The key to sync with; '' while the accounts known are not (or not surely) those of the key. */
@@ -93,7 +84,7 @@ export class CookieSync {
       try {
         account = await this.deps.syncAccount(key, username);
       } catch (e) {
-        if (!isRefusal(e)) continue;
+        if (!isCookieRefusal(e)) continue;
       }
       attempts.add(attempt);
       if (account && current()) this.deps.accepted(account);

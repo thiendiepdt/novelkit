@@ -19,6 +19,7 @@ export const SHARED_FIELDS = [
 export const SPLIT_FIELDS = ['enableSplit', 'maxWords', 'minWords', 'roundUp', 'splitFromChapter', 'skipChapters'] as const;
 
 export type SharedSettings = Pick<StorySettings, (typeof SHARED_FIELDS)[number]>;
+export type SplitSettings = Pick<StorySettings, (typeof SPLIT_FIELDS)[number]>;
 
 export function sharedFromApp(settings: AppSettings): SharedSettings {
   const { maxWords, minWords, roundUp } = settings.splitter;
@@ -76,15 +77,20 @@ export function diffSettings<T extends Partial<StorySettings>>(base: StorySettin
  * left out. A field was edited when it differs from what the server gave last (`previous`).
  * A story seen for the first time takes every field, also the equal ones: they become its own
  * values, so a later change of the global settings is not taken for an edit of the story.
+ *
+ * @param sent - values this machine is sending: when one comes back, the server took it and did
+ *   not change the field by itself, so a local value that differs was edited since
  */
 export function mirrorPatch(
   previous: StoryView | undefined,
   next: StoryView,
   local: SharedSettings,
+  sent: Partial<StorySettings> = {},
 ): Partial<SharedSettings> {
-  const fields = SHARED_FIELDS.filter(
-    (field) => !previous || (local[field] === previous.settings[field] && local[field] !== next.settings[field]),
-  );
+  const fields = SHARED_FIELDS.filter((field) => {
+    const value = next.settings[field];
+    return !previous || (local[field] === previous.settings[field] && local[field] !== value && sent[field] !== value);
+  });
   return pickSettings(next.settings, fields);
 }
 
@@ -137,6 +143,8 @@ export interface BoardState {
   pushed: Record<number, string>;
   /** Keys of the alerts the user was already notified about. */
   alerted: string[];
+  /** Book ids of stories whose launch got no clear answer, until the server can be asked. */
+  maybeOnServer: number[];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -164,5 +172,6 @@ export function loadBoardState(raw: string | null): BoardState {
       ),
     ),
     alerted: listOf(saved.alerted).filter((key): key is string => typeof key === 'string'),
+    maybeOnServer: listOf(saved.maybeOnServer).filter((bookId): bookId is number => typeof bookId === 'number'),
   };
 }
