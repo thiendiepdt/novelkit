@@ -93,10 +93,22 @@ export function upcomingTurns(schedule: TurnSchedule, lastPostAt: number | null,
 
 // ─── Only here ───────────────────────────────────────────
 
-/** The text as the server keeps it; null while an hour is missing or a window is too short. */
+/** The text as the server keeps it; null while a window cannot be used: too short, or both ends the same. */
 export function checkedWindows(draft: string): string | null {
   const windows = parseWindows(draft);
   return windows === null || windows.some((w) => windowMinutes(w) < POST_WINDOW_MIN_MINUTES) ? null : formatWindows(windows);
+}
+
+/** Every half hour of the day to choose from, and `current` when it is another time (set on the web). */
+export function dayTimes(current: string): string[] {
+  const times = Array.from({ length: 48 }, (_, i) => clock(i * 30));
+  return times.includes(current) ? times : [...times, current].sort();
+}
+
+/** The next `count` turns to show. `known`: the first one as the server gave it, after other stories. */
+export function shownTurns(schedule: TurnSchedule, lastPostAt: number | null, known: number | null, now: number, count: number): number[] {
+  if (known === null || known <= now) return upcomingTurns(schedule, lastPostAt, now, count);
+  return [known, ...upcomingTurns(schedule, known, known, count - 1)];
 }
 
 /**

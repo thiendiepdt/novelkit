@@ -589,7 +589,7 @@ describe('BoardBookControls: a story on the server', () => {
 describe('BoardBookControls: schedule', () => {
   const box = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
   const put = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
-  const BAD = 'Khung giờ: nhập đủ giờ, mỗi khung dài ít nhất 30 phút';
+  const BAD = 'Khung giờ: mỗi khung phải dài ít nhất 30 phút';
 
   it('launches with the hours and the gap, in the order of the day', async () => {
     const world = open();
@@ -623,12 +623,10 @@ describe('BoardBookControls: schedule', () => {
 
   it('says what is wrong with the hours, and sends nothing meanwhile', async () => {
     const world = open({ story: story({}, { postWindows: '19:00-22:00' }) });
-    put('Khung 1, đến', '');
+    put('Khung 1, đến', '19:00');
     expect(button('Lưu lên server').disabled).toBe(true);
     expect(reason('Lưu lên server')).toBe(BAD);
     expect(button('Đẩy chương mới').disabled).toBe(true);
-    put('Khung 1, đến', '19:20');
-    expect(button('Lưu lên server').disabled).toBe(true);
     await press('Bỏ khung 1');
     expect(says('Cả ngày')).toBe(true);
     expect(button('Lưu lên server').disabled).toBe(false);
@@ -638,13 +636,40 @@ describe('BoardBookControls: schedule', () => {
   it('cannot launch with such hours either', async () => {
     open();
     await press('Thêm khung giờ');
-    put('Khung 1, từ', '');
+    put('Khung 1, từ', '22:00');
     expect(button('Đưa lên server').disabled).toBe(true);
     expect(reason('Đưa lên server')).toBe(BAD);
   });
 
+  it('offers the hours of the day as the app writes them, and keeps one set on the web', () => {
+    open({ story: story({}, { postWindows: '19:15-22:00' }) });
+    expect(box('Khung 1, từ').value).toBe('19:15');
+    const offered = [...(box('Khung 1, đến') as unknown as HTMLSelectElement).options].map((o) => o.value);
+    expect([offered.length, offered[0], offered.at(-1)]).toEqual([48, '00:00', '23:30']);
+  });
+
+  it('counts the first batch of a new story as its first post', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2099, 0, 1, 0, 0));
+    try {
+      open();
+      expect(says('19:05 01/01 · 07:10 02/01 · 19:15 02/01')).toBe(true);
+      type('Đợt đầu', '0');
+      expect(says('07:00 01/01 · 19:05 01/01 · 07:10 02/01')).toBe(true);
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
+  it('starts from the turn the server tells, as long as its schedule is not edited', () => {
+    // 10 minutes after its own time: another story goes first.
+    open({ story: story({ lastBoardPostAt: Date.UTC(2099, 0, 1, 0, 0), nextTurnAt: Date.UTC(2099, 0, 1, 12, 15) }) });
+    expect(says('19:15 01/01 · 07:20 02/01 · 19:25 02/01')).toBe(true);
+    type('Mỗi lượt', '2');
+    expect(says('19:15 01/01 · 07:20 02/01 · 19:25 02/01')).toBe(true);
+  });
+
   it('shows the next turns as they are edited, from the last post on', () => {
-    open({ story: story({ lastBoardPostAt: Date.UTC(2099, 0, 1, 0, 0) }) });
+    open({ story: story({ lastBoardPostAt: Date.UTC(2099, 0, 1, 0, 0), nextTurnAt: null }) });
     expect(says('19:05 01/01 · 07:10 02/01 · 19:15 02/01')).toBe(true);
     put('Cách nhau (giờ)', '24');
     put('Cách nhau (phút)', '0');

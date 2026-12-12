@@ -7,18 +7,21 @@ import {
   TURN_GAP_MAX_MINUTES,
   TURN_GAP_MIN_MINUTES,
   checkedWindows,
+  dayTimes,
   parseWindows,
+  shownTurns,
   suggestWindow,
-  upcomingTurns,
 } from '../board/schedule';
 import { CountInput } from './CountInput';
 
 interface ScheduleInputsProps {
   turnGapMinutes: number;
-  /** As edited: an hour may be missing, see `checkedWindows`. */
+  /** As edited: a window may be too short, see `checkedWindows`. */
   postWindows: string;
   /** Last time the story was on the update board. */
   lastPostAt: number | null;
+  /** The next turn as the server gave it; null when these settings are not those it has. */
+  nextTurnAt: number | null;
   now: number;
   disabled: boolean;
   /** Id of the text that says why they are disabled. */
@@ -29,8 +32,21 @@ interface ScheduleInputsProps {
 const TIME = 'px-1.5 py-1 bg-bg-hover border border-border-main rounded text-xs text-text-primary disabled:opacity-50';
 const LABEL = 'text-[11px] text-text-dim whitespace-nowrap';
 
+/** One end of a window. Not `type="time"`: that one shows the hours as Windows does, often "07:00 CH". */
+function TimeSelect({ label, value, disabled, describedBy, onChange }: { label: string; value: string; disabled: boolean; describedBy?: string; onChange: (time: string) => void }) {
+  return (
+    <select aria-label={label} aria-describedby={describedBy} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={TIME}>
+      {dayTimes(value).map((time) => (
+        <option key={time} value={time}>
+          {time}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** When the server posts the turns of a story: how far apart, and in which hours of the day. */
-export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, now, disabled, describedBy, onChange }: ScheduleInputsProps) {
+export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, nextTurnAt, now, disabled, describedBy, onChange }: ScheduleInputsProps) {
   const hours = Math.floor(turnGapMinutes / 60);
   const minutes = turnGapMinutes % 60;
   const setGap = (h: number, m: number) =>
@@ -41,7 +57,7 @@ export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, now, d
     onChange({ postWindows: rows.flatMap((row, i) => (i !== index ? [row] : text === null ? [] : [text])).join(',') });
 
   const checked = checkedWindows(postWindows);
-  const turns = checked === null ? [] : upcomingTurns({ turnGapMinutes, windows: parseWindows(checked)! }, lastPostAt, now, 3);
+  const turns = checked === null ? [] : shownTurns({ turnGapMinutes, windows: parseWindows(checked)! }, lastPostAt, nextTurnAt, now, 3);
 
   return (
     <div className="flex flex-col gap-1">
@@ -63,25 +79,9 @@ export function ScheduleInputs({ turnGapMinutes, postWindows, lastPostAt, now, d
             return (
               // By place: a window has nothing else that stays the same while it is edited.
               <span key={i} className="flex items-center gap-1">
-                <input
-                  type="time"
-                  aria-label={`Khung ${i + 1}, từ`}
-                  value={from}
-                  disabled={disabled}
-                  aria-describedby={describedBy}
-                  onChange={(e) => setRow(i, `${e.target.value}-${to}`)}
-                  className={TIME}
-                />
+                <TimeSelect label={`Khung ${i + 1}, từ`} value={from} disabled={disabled} describedBy={describedBy} onChange={(time) => setRow(i, `${time}-${to}`)} />
                 <span className={LABEL}>–</span>
-                <input
-                  type="time"
-                  aria-label={`Khung ${i + 1}, đến`}
-                  value={to}
-                  disabled={disabled}
-                  aria-describedby={describedBy}
-                  onChange={(e) => setRow(i, `${from}-${e.target.value}`)}
-                  className={TIME}
-                />
+                <TimeSelect label={`Khung ${i + 1}, đến`} value={to} disabled={disabled} describedBy={describedBy} onChange={(time) => setRow(i, `${from}-${time}`)} />
                 <button
                   type="button"
                   aria-label={`Bỏ khung ${i + 1}`}

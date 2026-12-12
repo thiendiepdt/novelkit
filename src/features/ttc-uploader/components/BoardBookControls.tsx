@@ -9,7 +9,7 @@ import { useBoard } from '../board';
 import { DEFAULT_PACE, SPLIT_FIELDS, diffSettings, pickSettings, sharedFromApp, type Pace } from '../board/boardState';
 import { describeBoardError } from '../board/client';
 import type { FolderCheck } from '../board/folderCheck';
-import { CROWDED_TEXT, boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from '../board/format';
+import { CROWDED_TEXT, boardStatus, describeChanges, isPosting, nextTurnText, pushedText, riskTexts, storyPage } from '../board/format';
 import { checkedWindows } from '../board/schedule';
 import type { TtcStory } from '../types';
 import { CountInput } from './CountInput';
@@ -17,7 +17,7 @@ import { ScheduleInputs } from './ScheduleInputs';
 import { StoryProgressBar } from './StoryProgressBar';
 
 const PACE_FIELDS = ['initialBatch', 'perTurn', 'turnGapMinutes', 'postWindows'] as const;
-const BAD_WINDOWS = 'Khung giờ: nhập đủ giờ, mỗi khung dài ít nhất 30 phút';
+const BAD_WINDOWS = 'Khung giờ: mỗi khung phải dài ít nhất 30 phút';
 
 /** Said of a command that waits for those of other stories: the engine has no step to show for it. */
 const QUEUED = 'Thao tác trước đó đang đợi tới lượt';
@@ -136,7 +136,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   }
 
   const edited: Pace = { ...DEFAULT_PACE, ...(story && pickSettings(story.settings, PACE_FIELDS)), ...paceEdits };
-  /** Null while the hours cannot be used as they are typed. */
+  /** Null while the hours cannot be used as they are chosen. */
   const windows = checkedWindows(edited.postWindows);
   const pace: Pace = { ...edited, postWindows: windows ?? edited.postWindows };
   const changes = story ? diffSettings(story.settings, { ...sharedFromApp(settings), ...pace }) : {};
@@ -275,7 +275,9 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     <ScheduleInputs
       turnGapMinutes={edited.turnGapMinutes}
       postWindows={edited.postWindows}
-      lastPostAt={story?.lastBoardPostAt ?? null}
+      // A first batch goes up as the story is put there, and counts as its first post.
+      lastPostAt={story ? story.lastBoardPostAt : pace.initialBatch > 0 ? now : null}
+      nextTurnAt={story && isPosting(story) && !('turnGapMinutes' in changes || 'postWindows' in changes) ? story.nextTurnAt : null}
       now={now}
       disabled={busy || !usable}
       describedBy={why}
