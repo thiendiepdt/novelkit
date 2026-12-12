@@ -1,5 +1,6 @@
 import { shortDate, vnClock, vnDayKey } from '../revenue/vnTime';
 import { FIELD_LABELS } from './client';
+import type { ChapterSyncAnalysis, ComparableChapter } from '../utils/syncCompare';
 import type { FolderCheck } from './folderCheck';
 import type { StorySettings, StoryStatus, StoryView, UnlockTimer } from './types';
 
@@ -46,6 +47,28 @@ export function describeChanges(base: StorySettings, changes: Partial<StorySetti
 export function pushedText({ sent, total }: { sent: number; total: number }): string {
   const news = sent > 0 ? `Đã đẩy ${sent} chương có nội dung mới` : 'Không có chương nào có nội dung mới';
   return `${news}, server đang giữ ${total} chương gốc`;
+}
+
+/** What the differences between the server's chapters and TTC's mean: what the server does next, or why it does not. */
+export function comparisonText(
+  story: StoryView,
+  { rows, firstChangedIndex: from, changedCount, newCount, maxLocalIndex, remoteExtra }: ChapterSyncAnalysis<ComparableChapter>,
+): string {
+  const posting = story.status === 'running' && story.accountStatus !== 'needs_login';
+  const idle = `Truyện đang “${boardStatus(story).text}” nên server chưa`;
+  /** Last chapter that both have: an overwrite of the server ends there. */
+  const to = maxLocalIndex - newCount;
+  const extra = remoteExtra > 0 ? ` TTC có thêm ${remoteExtra} chương không có trên server.` : '';
+  if (from !== null) {
+    const next = posting ? `Lần chạy tới, server ghi đè chương ${from === to ? from : `${from}–${to}`} trên TTC.` : `${idle} ghi đè.`;
+    return `${changedCount} chương khác nhau, bắt đầu từ chương ${from}. ${next}${extra}`;
+  }
+  if (newCount > 0) {
+    const next = posting ? `Server đăng tiếp từ chương ${to + 1}.` : `${idle} đăng tiếp.`;
+    const done = newCount < rows.length ? 'Chương đã lên đều khớp, còn' : 'Cả';
+    return `${done} ${newCount} chương chưa lên TTC. ${next}`;
+  }
+  return `TTC khớp hết với server.${extra}`;
 }
 
 /** What pushing a checked folder would destroy, for the user to agree to; empty when nothing. */

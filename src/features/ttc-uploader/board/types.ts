@@ -62,6 +62,14 @@ export interface StoryView {
   ownerName?: string;
 }
 
+/** A chapter as the server posts it to TTC, cut with the settings it has (GET /api/stories/:id/parts). */
+export interface StoryPart {
+  /** Chapter number on TTC. */
+  index: number;
+  title: string;
+  wordCount: number;
+}
+
 /** What Rust rejects with: `{ status, code, message, details }`. */
 export class BoardApiError extends Error {
   readonly status: number;

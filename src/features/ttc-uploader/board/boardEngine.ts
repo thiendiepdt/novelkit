@@ -17,7 +17,7 @@ import {
 import { describeBoardError, isRefusal, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
 import { CookieSync } from './cookieSync';
 import { agreementOf, checkFolder, readFolder, type FolderCheck, type FolderDeps } from './folderCheck';
-import { BoardApiError, type AccountView, type StorySettings, type StoryView } from './types';
+import { BoardApiError, type AccountView, type StoryPart, type StorySettings, type StoryView } from './types';
 
 export const BOARD_STORE_KEY = 'nk_ttc_board';
 /** The server is asked again this long after the last answer. */
@@ -208,6 +208,17 @@ export class BoardEngine {
     if (this.deps.apiKey() && !this.keyRefused) return;
     this.settle(bookId);
     this.setLists(this.state.stories.filter((s) => s.ttcBookId !== bookId));
+  }
+
+  /**
+   * The chapters of a story as the server cuts and posts them. Changes nothing, so it waits for no
+   * command; rejects like one.
+   */
+  async parts(bookId: number): Promise<StoryPart[]> {
+    const { id } = this.storyOnServer(bookId);
+    const key = this.deps.apiKey();
+    if (!key) throw new BoardApiError(0, 'no_key', NO_KEY);
+    return this.send(key, (client) => client.storyParts(key, id));
   }
 
   // ─── Commands ────────────────────────────────────────────

@@ -1,5 +1,5 @@
 import { BoardApiError } from './types';
-import type { AccountView, Me, SourceMode, StorySettings, StoryView } from './types';
+import type { AccountView, Me, SourceMode, StoryPart, StorySettings, StoryView } from './types';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
@@ -67,6 +67,7 @@ export interface PushProgress {
 export const boardClient = {
   me: (apiKey: string) => call<Me>('board_me', { apiKey }),
   overview: (apiKey: string) => call<{ stories: StoryView[]; accounts: AccountView[] }>('board_overview', { apiKey }),
+  storyParts: (apiKey: string, storyId: number) => call<StoryPart[]>('board_story_parts', { apiKey, storyId }),
   syncAccount: (apiKey: string, username: string) => call<AccountView>('board_sync_account', { apiKey, username }),
   createStory: (apiKey: string, input: CreateStoryInput) => call<StoryView>('board_create_story', { apiKey, input }),
   /** Fields left out keep their value on the server. */

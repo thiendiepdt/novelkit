@@ -17,6 +17,7 @@ export { default as ProxiedImage } from './ProxiedImage';
 export { ResyncComparisonTable } from './ResyncComparisonTable';
 export { AbandonCheckModal } from './AbandonCheckModal';
 export { EndedDripNotice } from './EndedDripNotice';
+export { ServerComparisonTable } from './ServerComparisonTable';
 export { BoardBookControls } from './BoardBookControls';
 export { BoardAlerts } from './BoardAlerts';
 export { MeoTruyenModal } from './MeoTruyenModal';

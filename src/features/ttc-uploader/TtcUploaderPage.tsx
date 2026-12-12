@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { isTauri } from '@/shared/utils/platform';
-import { Monitor, Scale, Upload, ClipboardList, AlertTriangle } from 'lucide-react';
+import { Monitor, Scale, Upload, ClipboardList, AlertTriangle, CloudUpload } from 'lucide-react';
 import { useTtcAuth } from './hooks/useTtcAuth';
 import type { TtcAuth } from './hooks/useTtcAuth';
 import { useTtcBooks } from './hooks/useTtcBooks';
@@ -30,7 +30,7 @@ import { useMeoTruyenLinks } from './meotruyen/links';
 import { accountLabel } from './utils/accountLabel';
 import { fetchAllBooks } from './utils/ttcLists';
 import { useBoard, useOpenStoryRefresh } from './board';
-import { BoardAlerts, BoardBookControls, EndedDripNotice } from './components';
+import { BoardAlerts, BoardBookControls, EndedDripNotice, ServerComparisonTable } from './components';
 import { FolderSyncNote } from './components/FolderSyncNote';
 import type { UploadMode } from './components/UploadToolbar';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -117,7 +117,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   const [showMeoResync, setShowMeoResync] = useState(false);
   const meo = useMeoTruyenLinks();
   const meoSynced = books.allBooks.filter((b) => meo.links[b.id]).length;
-  const [activeTab, setActiveTab] = useState<'remote' | 'local'>('remote');
+  const [activeTab, setActiveTab] = useState<'remote' | 'local' | 'server'>('remote');
 
   // ─── Book selection handlers ────────────────────────────
   const handleSelectBook = useCallback((book: TtcStory) => {
@@ -184,6 +184,9 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
   if (selectedBook) {
     const bookJob = uploadQueue.getJobForBook(selectedBook.id);
     const uploadBusy = bookJob?.status === 'pending' || bookJob?.status === 'uploading';
+    const serverStory = boardSnapshot?.stories.find((s) => s.ttcBookId === selectedBook.id);
+    // Its tab goes away with the story, taken off the server here or elsewhere.
+    const tab = activeTab === 'server' && !serverStory ? 'remote' : activeTab;
     const uploadMode: UploadMode = boardLock !== null ? 'server' : modeChoice;
     const uploadModeLock = boardLock ?? (uploadBusy ? 'Truyện đang có tiến trình upload, chờ nó xong hoặc hủy nó trước' : null);
     return (
@@ -248,7 +251,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           <button
             onClick={() => setActiveTab('remote')}
             className={`px-4 py-2 short:py-1.5 text-sm font-medium rounded-t-lg transition-colors cursor-pointer ${
-              activeTab === 'remote'
+              tab === 'remote'
                 ? 'bg-bg-card border border-border-main border-b-bg-card text-gold relative top-[1px]'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
@@ -263,7 +266,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
               }
             }}
             className={`px-4 py-2 short:py-1.5 text-sm font-medium rounded-t-lg transition-colors cursor-pointer ${
-              activeTab === 'local'
+              tab === 'local'
                 ? 'bg-bg-card border border-border-main border-b-bg-card text-gold relative top-[1px]'
                 : 'text-text-secondary hover:text-text-primary'
             }`}
@@ -271,9 +274,23 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
             <Scale size={16} className="inline mr-1 -mt-0.5" /> So sánh & Upload
             {chapters.loadingAllRemote && <span className="ml-1.5 text-[10px] text-text-dim animate-pulse">(đang tải...)</span>}
           </button>
+          {serverStory && (
+            <button
+              onClick={() => setActiveTab('server')}
+              className={`px-4 py-2 short:py-1.5 text-sm font-medium rounded-t-lg transition-colors cursor-pointer ${
+                tab === 'server'
+                  ? 'bg-bg-card border border-border-main border-b-bg-card text-gold relative top-[1px]'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <CloudUpload size={16} className="inline mr-1 -mt-0.5" /> So sánh server & TTC
+            </button>
+          )}
         </div>
 
-        {activeTab === 'remote' ? (
+        {tab === 'server' && serverStory && boardEngine ? (
+          <ServerComparisonTable key={serverStory.id} engine={boardEngine} story={serverStory} account={account.username} />
+        ) : tab === 'remote' ? (
           <ChapterTable
             selectedBook={selectedBook}
             chapters={chapters.remoteChapters}

@@ -73,6 +73,7 @@ pub fn run() {
             meotruyen::meotruyen_import_finalize,
             board_server::board_me,
             board_server::board_overview,
+            board_server::board_story_parts,
             board_server::board_sync_account,
             board_server::board_create_story,
             board_server::board_update_settings,

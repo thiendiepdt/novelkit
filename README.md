@@ -63,6 +63,7 @@
 - Đưa truyện lên một server riêng: server tự đăng chương gốc lên TTC mỗi 12 giờ để truyện luôn nổi bảng, kể cả khi tắt máy. NovelKit gửi lên chương gốc, cài đặt chia chương/giá và phiên đăng nhập TTC.
 - **Cần API key do chủ server cấp**, bản công khai này không kèm key. Dán key ở Cài đặt → Server nổi bảng rồi bấm "Kiểm tra key".
 - Mở truyện, chọn "Cách đăng: Nổi bảng qua server", đặt đợt đầu và số chương mỗi lượt rồi bấm "Đưa lên server". Truyện đã ở trên server thì không đăng thẳng từ máy được; bấm "Gỡ khỏi server" để đăng cách khác (chương đã đăng trên TTC vẫn còn).
+- Tab **So sánh server & TTC** của truyện cho thấy chương nào đã lên, chương nào còn chờ và chương nào server sẽ ghi đè.
 - Thêm chương vào folder rồi bấm "Đẩy chương mới" (hoặc "Quét chương mới" cho nhiều truyện). Sửa cài đặt thì bấm "Lưu lên server"; đổi cách chia chương sẽ hỏi trước vì ghi đè chương trên TTC.
 - Phiên đăng nhập TTC hết hạn thì server dừng đăng truyện đó: NovelKit báo trên danh sách truyện, đăng nhập lại là server được gửi phiên mới.
 

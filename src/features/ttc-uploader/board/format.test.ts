@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { boardStatus, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from './format';
+import type { TtcChapter } from '../types';
+import { compareChapters } from '../utils/syncCompare';
+import { boardStatus, comparisonText, describeChanges, nextTurnText, pushedText, riskTexts, storyPage } from './format';
 import type { StorySettings, StoryView } from './types';
 
 const SETTINGS: StorySettings = {
@@ -35,6 +37,31 @@ const story = (patch: Partial<StoryView> = {}): StoryView => ({
   lastError: null,
   failCount: 0,
   ...patch,
+});
+
+describe('comparisonText', () => {
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  /** Chapters `from`–`to` of the server against 1–`ttc` on TTC, where `changed` have another title. */
+  const compared = (from: number, to: number, ttc: number, changed: number[] = []) =>
+    compareChapters(
+      range(from, to).map((index) => ({ index, title: `Chương ${index}`, word_count: 1000 })),
+      range(1, ttc).map((n) => ({ chapterNumber: n, title: changed.includes(n) ? 'Khác' : `Chương ${n}`, wordCount: 1000 }) as TtcChapter),
+    );
+
+  it.each<[string, Partial<StoryView>, ReturnType<typeof compared>, string]>([
+    ['all there', {}, compared(1, 5, 5), 'TTC khớp hết với server.'],
+    ['TTC has more', {}, compared(1, 5, 7), 'TTC khớp hết với server. TTC có thêm 2 chương không có trên server.'],
+    ['some to come', {}, compared(1, 8, 5), 'Chương đã lên đều khớp, còn 3 chương chưa lên TTC. Server đăng tiếp từ chương 6.'],
+    ['nothing posted yet', {}, compared(4, 8, 3), 'Cả 5 chương chưa lên TTC. Server đăng tiếp từ chương 4.'],
+    ['to come, paused', { status: 'paused' }, compared(1, 8, 5), 'Chương đã lên đều khớp, còn 3 chương chưa lên TTC. Truyện đang “Tạm dừng” nên server chưa đăng tiếp.'],
+    // The server stops at the last chapter both have: what is after it waits for its turn.
+    ['changed', {}, compared(1, 8, 5, [3, 4]), '2 chương khác nhau, bắt đầu từ chương 3. Lần chạy tới, server ghi đè chương 3–5 trên TTC.'],
+    ['only the last changed', {}, compared(1, 5, 5, [5]), '1 chương khác nhau, bắt đầu từ chương 5. Lần chạy tới, server ghi đè chương 5 trên TTC.'],
+    ['changed, without a login', { accountStatus: 'needs_login' }, compared(1, 5, 5, [2]), '1 chương khác nhau, bắt đầu từ chương 2. Truyện đang “Cần đăng nhập lại” nên server chưa ghi đè.'],
+    ['changed, all posted before', { status: 'caught_up' }, compared(1, 5, 5, [2]), '1 chương khác nhau, bắt đầu từ chương 2. Truyện đang “Hết chương” nên server chưa ghi đè.'],
+  ])('%s', (_name, patch, analysis, text) => {
+    expect(comparisonText(story(patch), analysis)).toBe(text);
+  });
 });
 
 describe('boardStatus', () => {

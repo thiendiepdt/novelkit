@@ -2,15 +2,18 @@ import type { ParsedChapter, TtcChapter } from '../types';
 
 export type ChapterSyncStatus = 'match' | 'changed' | 'new';
 
-export interface ChapterSyncRow {
-  local: ParsedChapter;
+/** A chapter to compare with TTC: of the folder, or as the update-board server posts it. */
+export type ComparableChapter = Pick<ParsedChapter, 'index' | 'title' | 'word_count'>;
+
+export interface ChapterSyncRow<T extends ComparableChapter = ParsedChapter> {
+  local: T;
   /** The TTC chapter at the same position, or null when TTC has none there. */
   remote: TtcChapter | null;
   status: ChapterSyncStatus;
 }
 
-export interface ChapterSyncAnalysis {
-  rows: ChapterSyncRow[];
+export interface ChapterSyncAnalysis<T extends ComparableChapter = ParsedChapter> {
+  rows: ChapterSyncRow<T>[];
   /** Local chapters TTC has nothing for. */
   newCount: number;
   /** Local chapters whose title or length differs from TTC. */
@@ -28,18 +31,19 @@ const WORD_COUNT_TOLERANCE = 0.03;
 
 /**
  * Compare a parsed folder with the chapter list of TTC, chapter by chapter. Shared by the
- * "So sánh & Upload" tab and the "Quét chương mới" scan, so both always reach the same verdict.
+ * "So sánh & Upload" and "So sánh server & TTC" tabs and the "Quét chương mới" scan, so all always
+ * reach the same verdict; the server decides with the same rule (its shared/sync/compare.ts).
  *
  * `remote` must be sorted by chapter number; a local chapter is compared with the remote one
  * at the same position (`index - 1`). A chapter is changed when its title differs (catches the
  * renumbering a different split produces) or its word count differs by more than 3%.
  */
-export function compareChapters(local: ParsedChapter[], remote: TtcChapter[]): ChapterSyncAnalysis {
+export function compareChapters<T extends ComparableChapter>(local: T[], remote: TtcChapter[]): ChapterSyncAnalysis<T> {
   let newCount = 0;
   let changedCount = 0;
   let firstChangedIndex: number | null = null;
 
-  const rows = local.map((chapter): ChapterSyncRow => {
+  const rows = local.map((chapter): ChapterSyncRow<T> => {
     const match = remote[chapter.index - 1] ?? null;
     if (!match) {
       newCount++;

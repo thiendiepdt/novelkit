@@ -7,7 +7,7 @@ import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import { BoardContext } from './board/boardContextDefs';
 import type { BoardEngine, BoardSnapshot } from './board/boardEngine';
 import type { StoryView } from './board/types';
-import type { BoardAlerts, BoardBookControls, EndedDripNotice, UploadToolbar } from './components';
+import type { BoardAlerts, BoardBookControls, EndedDripNotice, ServerComparisonTable, UploadToolbar } from './components';
 import type { TtcStory } from './types';
 import TtcUploaderPage from './TtcUploaderPage';
 
@@ -22,7 +22,7 @@ const BOOK = { id: 7, title: 'Truyện A' } as TtcStory;
 vi.mock('./hooks/useTtcBooks', () => ({ useTtcBooks: () => ({ allBooks: [BOOK], booksLimit: 20, currentPage: 1 }) }));
 vi.mock('./hooks/useBookTabs', () => ({ useBookTabs: () => ({ visible: [BOOK], tab: 'all' }) }));
 vi.mock('./hooks/useTtcChapters', () => ({
-  useTtcChapters: () => ({ resetState: () => {}, fetchRemoteChapters: () => {}, chapters: [], remoteChapters: [] }),
+  useTtcChapters: () => ({ resetState: () => {}, fetchRemoteChapters: () => {}, chapters: [], remoteChapters: [], allRemoteChapters: [], fetchAllRemoteChapters: () => {} }),
 }));
 
 /** Only what this page decides is looked at: the mode of the story, its lock, and the controls. */
@@ -48,6 +48,11 @@ vi.mock('./components', async (original) => {
           </button>
         ))}
       </>
+    ),
+    ChapterTable: () => <p data-testid="tab">TTC</p>,
+    ResyncComparisonTable: () => <p data-testid="tab">máy</p>,
+    ServerComparisonTable: ({ story, account }: ComponentProps<typeof ServerComparisonTable>) => (
+      <p data-testid="tab">{`server ${story.ttcBookId} ${account}`}</p>
     ),
     EndedDripNotice: ({ account, opening, onOpenBook }: ComponentProps<typeof EndedDripNotice>) => (
       <button disabled={opening === 11} onClick={() => onOpenBook(11, 'Truyện Mười Một')}>
@@ -373,6 +378,26 @@ describe('TtcUploaderPage: how the open story is published', () => {
     expect(controls()).toBeUndefined();
     show({ job: { status: 'done' } });
     expect(toolbar()).toBe('now | null');
+  });
+
+  it('has a tab to compare the server with TTC for as long as the story is listed there', () => {
+    const { show } = open();
+    const tab = () => screen.getByTestId('tab').textContent;
+    const compare = () => screen.queryByRole('button', { name: 'So sánh server & TTC' });
+    click('Truyện A');
+    expect([tab(), compare()]).toEqual(['TTC', null]);
+    // Locked without being listed: there is nothing to ask the server about.
+    show({ lock: LOCK });
+    expect(compare()).toBeNull();
+
+    const stories = [{ ttcBookId: 7, status: 'running', title: 'Truyện A' }] as const;
+    show({ lock: LOCK, stories: [...stories] });
+    expect(tab()).toBe('TTC');
+    click('So sánh server & TTC');
+    expect(tab()).toBe('server 7 me');
+    // Taken off the server: back to a tab that exists.
+    show({});
+    expect([tab(), compare()]).toEqual(['TTC', null]);
   });
 
   it('tells the server controls about the upload of the story', () => {

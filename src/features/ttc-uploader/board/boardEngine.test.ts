@@ -7,7 +7,7 @@ import { readManifest } from '../utils/originals';
 import type { BoardClient } from './client';
 import { bookSections, diffSettings, sharedFromApp, type BoardState } from './boardState';
 import { BoardEngine, REFRESH_MS, type BoardDeps } from './boardEngine';
-import { BoardApiError, type AccountView, type StorySettings, type StoryView } from './types';
+import { BoardApiError, type AccountView, type StoryPart, type StorySettings, type StoryView } from './types';
 
 const LOCKED = 'Truyện đang nổi bảng qua server: bấm "Gỡ khỏi server" để đăng cách khác';
 
@@ -160,6 +160,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       server.stories = server.stories.map((s) => (s.account === username ? { ...s, accountStatus: 'ok' as const } : s));
       return answer;
     }),
+    storyParts: vi.fn<BoardClient['storyParts']>(async () => [{ index: 1, title: 'Chương 1', wordCount: 100 }]),
     createStory: vi.fn<BoardClient['createStory']>(async (_key, input) => {
       const made = story(input.ttcBookId, { title: input.title, account: input.account }, input.settings);
       server.stories = [...server.stories, made];
@@ -234,6 +235,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       me: () => Promise.reject(new Error('not expected')),
       overview: (key) => world.overview(key),
       syncAccount: (key, username) => world.syncAccount(key, username),
+      storyParts: (key, id) => world.storyParts(key, id),
       createStory: (key, input) => world.createStory(key, input),
       updateSettings: (key, id, settings) => world.updateSettings(key, id, settings),
       storyAction: (key, id, action) => world.storyAction(key, id, action),
@@ -1914,6 +1916,39 @@ describe('BoardEngine: pause, resume and remove', () => {
     expect(world.writeBookSettings).not.toHaveBeenCalled();
     expect(world.settingsFor(7).splitter.maxWords).toBe(1500);
     expect(world.state().pushed).toEqual({ 7: folderDigest(world) });
+  });
+});
+
+describe('BoardEngine.parts', () => {
+  it('asks for the chapters of the story by its id on the server, without waiting for a command', async () => {
+    const { world, engine } = await withStory();
+    const pausing = deferred<StoryView>();
+    world.storyAction.mockReturnValueOnce(pausing.promise);
+    const paused = engine.pause(7);
+    await settle();
+    expect(await engine.parts(7)).toEqual([{ index: 1, title: 'Chương 1', wordCount: 100 }]);
+    expect(world.storyParts.mock.calls).toEqual([['me:secret-key', 107]]);
+    expect(engine.getSnapshot().busyBooks).toEqual([7]);
+    pausing.resolve(story(7, { status: 'paused' }));
+    await paused;
+  });
+
+  it('asks nothing for a story that is not there, or without a key', async () => {
+    const { world, engine } = await withStory();
+    await expect(engine.parts(99)).rejects.toMatchObject({ code: 'not_on_server' });
+    world.key = '';
+    await expect(engine.parts(7)).rejects.toMatchObject({ code: 'no_key' });
+    expect(world.storyParts).not.toHaveBeenCalled();
+  });
+
+  it('gives no answer that was asked for with another key', async () => {
+    const { world, engine } = await withStory();
+    const late = deferred<StoryPart[]>();
+    world.storyParts.mockReturnValueOnce(late.promise);
+    const refused = expect(engine.parts(7)).rejects.toThrow('API key vừa đổi');
+    world.key = 'other:key';
+    late.resolve([]);
+    await refused;
   });
 });
 

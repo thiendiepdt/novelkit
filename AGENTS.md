@@ -187,6 +187,7 @@ Components:
   AbandonCheckModal ("Check vô hố": reup chương 1 of ongoing stories, via useAbandonCheck)
   SyncScanModal ("Quét chương mới": stories whose folder is ahead of TTC, via useSyncScan)
   EndedDripNotice (stories of "Nổi trên bảng cập nhật", the drip from this machine removed after 1.8, until dismissed)
+  ServerComparisonTable (tab "So sánh server & TTC"; shares ChapterComparisonTable with ResyncComparisonTable)
   BoardBookControls + BoardAlerts ("Nổi bảng qua server": the story's toolbar, the banner of the list; see board/ below)
   MeoTruyenModal ("Mèo Truyện": female stories to meotruyen.com, see meotruyen/ below)
   MeoResyncModal ("Sync Mèo Truyện": tick stories imported before and send them again in one go, via useMeoResync)
@@ -239,7 +240,7 @@ Create story (CreateBookModal → useCreateBook):
 - All of them reuse the shared `reqwest::Client` via `ttc::client::get_client()`. Adding a source means: a host in `TEXT_SOURCES` (Rust), a branch in `sources/detect.ts`, a parser in `sources/parse.ts`, and a line in the `#[ignore]` live test.
 
 **Update-board server** (`board_server.rs`, outside `ttc/`, reached through `ttc-uploader/board/`):
-- Commands `board_me`, `board_overview`, `board_sync_account`, `board_create_story`, `board_update_settings`, `board_story_action`, `board_remove_story`, `board_push` (emits `board://push-progress`). The origin is fixed (`https://ttc.vn-converter.org`; a debug build takes `NOVELKIT_BOARD_ORIGIN` instead, to test against a local server). The API key goes only in the `Authorization` header and never into an error or a log; its own client follows no redirect (a 307 would carry the cookie elsewhere). 10 s to connect; 30 s in all for `board_me` / `board_overview`, 120 s for the calls that make the server ask TTC. `board_sync_account` takes a username: the cookie is read in Rust and goes to the server only. Errors come back as `{ status, code, message, details }`.
+- Commands `board_me`, `board_overview`, `board_story_parts`, `board_sync_account`, `board_create_story`, `board_update_settings`, `board_story_action`, `board_remove_story`, `board_push` (emits `board://push-progress`). The origin is fixed (`https://ttc.vn-converter.org`; a debug build takes `NOVELKIT_BOARD_ORIGIN` instead, to test against a local server). The API key goes only in the `Authorization` header and never into an error or a log; its own client follows no redirect (a 307 would carry the cookie elsewhere). 10 s to connect; 30 s in all for `board_me` / `board_overview`, 120 s for the calls that make the server ask TTC. `board_sync_account` takes a username: the cookie is read in Rust and goes to the server only. Errors come back as `{ status, code, message, details }`.
 
 **AI settings** live in `AppSettings.ai` (`features/settings/types.ts`): engine (`api` | `agy`); for `api` the provider (`gemini` | `openai`) and per provider `apiKey` / `model` / `baseUrl`; for `agy` its `model` (empty = agy's default) and `path` (empty = find it). Every AI call goes through `generateJson(ai, system, user)` in `ttc-uploader/ai/client.ts`, which picks `ai_generate_json` or `agy_generate_json`. They are global only (never per-book) and stored with the other settings (`user_data.json` on desktop, see below). The Mèo Truyện token is `AppSettings.meoTruyen.token`, global only as well.
 
