@@ -216,7 +216,7 @@ export function BoardTopic() {
       <Section title="Cần nhớ">
         <Note kind="warn">
           Truyện đã ở trên server thì nút đăng thường bị khóa, để máy bạn và server không đăng chồng lên nhau. Muốn tự đăng lại thì bấm{' '}
-          <Ui>Gỡ khỏi server</Ui>. Chương đã lên TTC vẫn còn nguyên.
+          <Ui>Gỡ khỏi server</Ui>. Chương đã lên TTC vẫn còn nguyên. Chỉ cần ghi đè vài chương đã sửa thì dùng <Ui>Đăng lại từ chương…</Ui>, không phải gỡ.
         </Note>
         <Note>
           Sửa giá hay cách chia của truyện trên server thì phải bấm <Ui>Lưu lên server</Ui> mới có tác dụng.

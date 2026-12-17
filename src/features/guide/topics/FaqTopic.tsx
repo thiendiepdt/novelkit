@@ -15,7 +15,7 @@ const QUESTIONS: { question: string; answer: ReactNode }[] = [
     question: 'Vì sao nút Đăng ngay bị khóa?',
     answer: (
       <>
-        Vì truyện đang ở trên server. Rê chuột vào nút để xem lý do. Muốn tự đăng thì bấm <Ui>Gỡ khỏi server</Ui> trước.
+        Vì truyện đang ở trên server. Rê chuột vào nút để xem lý do. Muốn tự đăng thì bấm <Ui>Gỡ khỏi server</Ui> trước. Chỉ cần ghi đè vài chương đã sửa thì dùng <Ui>Đăng lại từ chương…</Ui>, không phải gỡ.
       </>
     ),
   },

@@ -187,6 +187,10 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   const serverId = `${id}-server`;
   const blockId = `${id}-block`;
   const why = busy ? stepId : usable ? undefined : serverId;
+  const noChapters = story !== undefined && story.ttcLastChapter < 1;
+  const noChaptersId = `${id}-none`;
+  // A story that does not run holds the request until it runs again.
+  const resyncWaits = story !== undefined && (story.status === 'paused' || story.status === 'error' || story.accountStatus === 'needs_login');
   const whyNotPublish = why ?? (publishBlock === null ? undefined : blockId);
 
   /** Outside of the controls, for a user who left them. */
@@ -384,9 +388,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
                 )}
                 <button
                   type="button"
-                  disabled={busy || story.ttcLastChapter < 1}
-                  title={story.ttcLastChapter < 1 ? NOTHING_ON_TTC : undefined}
-                  aria-describedby={why}
+                  disabled={busy || noChapters}
+                  aria-describedby={why ?? (noChapters ? noChaptersId : undefined)}
                   onClick={() => {
                     setResyncText('');
                     setQuestion({ kind: 'resync' });
@@ -424,10 +427,16 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
             </button>
           </div>
 
+          {noChapters && (
+            <p id={noChaptersId} className="text-[11px] text-text-secondary">
+              {NOTHING_ON_TTC}
+            </p>
+          )}
+
           {story.resyncFrom != null && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <p className="text-[11px] text-gold">
-                Sẽ đăng lại chương {story.resyncFrom} → {story.ttcLastChapter} ở lượt kế.
+                Sẽ đăng lại chương {story.resyncFrom} → {story.ttcLastChapter} {resyncWaits ? 'khi truyện chạy lại' : 'ở lượt kế'}.
               </p>
               <button
                 type="button"
@@ -523,7 +532,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
             )}
             <p aria-live="polite" className="text-text-secondary break-words empty:hidden">
               {resyncFrom !== null &&
-                `Server sẽ ghi đè chương ${resyncFrom} → ${story.ttcLastChapter} trên TTC bằng bản đang có trên server, ngay ở lượt kế, không chờ lịch.`}
+                `Server sẽ ghi đè chương ${resyncFrom} → ${story.ttcLastChapter} trên TTC bằng bản đang có trên server${resyncWaits ? ' khi truyện chạy lại.' : ', ngay ở lượt kế, không chờ lịch.'}`}
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2">

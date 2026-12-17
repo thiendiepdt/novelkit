@@ -626,8 +626,19 @@ describe('BoardBookControls: repost from a chapter', () => {
     open({ story: story({ ttcLastChapter: 0 }) });
     const b = button('Đăng lại từ chương…');
     expect(b.disabled).toBe(true);
-    expect(b.title).toBe('Truyện chưa có chương nào trên TTC');
+    expect(b.getAttribute('aria-describedby')).toBe(screen.getByText('Truyện chưa có chương nào trên TTC').id);
   });
+
+  it.each([[{ status: 'paused' as const }], [{ status: 'error' as const }], [{ accountStatus: 'needs_login' as const }]])(
+    'says it waits until the story runs again for %j',
+    async (patch) => {
+      open({ story: story({ ...patch, resyncFrom: 30 }) });
+      expect(says('Sẽ đăng lại chương 30 → 180 khi truyện chạy lại.')).toBe(true);
+      await press('Đăng lại từ chương…');
+      fireEvent.change(input(), { target: { value: '30' } });
+      expect(says('Server sẽ ghi đè chương 30 → 180 trên TTC bằng bản đang có trên server khi truyện chạy lại.')).toBe(true);
+    },
+  );
 
   it('says why the server refused, without crashing, also an old server', async () => {
     const world = open({ story: story() });

@@ -49,8 +49,12 @@ describe('GuidePage', () => {
     expect(section?.textContent).toContain('Đăng lại từ chương…');
     expect(section?.textContent).toContain('Upload theo khoảng');
     expect(section?.textContent).toContain('Đẩy chương mới');
+    expect(section?.textContent).toContain('Truyện đang tạm dừng hay lỗi thì chờ tới khi bấm Chạy lại.');
     open('/huong-dan/hoi-dap');
     expect(screen.getByText('Sửa chính tả chương cũ mà TTC vẫn là bản cũ?')).toBeTruthy();
+    expect(document.body.textContent).toContain('Chỉ cần ghi đè vài chương đã sửa thì dùng Đăng lại từ chương…, không phải gỡ.');
+    open('/huong-dan/noi-bang');
+    expect(document.body.textContent).toContain('không phải gỡ.');
   });
 
   it('shows which chapters each upload mode sends', () => {
