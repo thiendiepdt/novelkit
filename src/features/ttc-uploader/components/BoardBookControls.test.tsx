@@ -646,6 +646,20 @@ describe('BoardBookControls: repost from a chapter', () => {
     expect(world.cancelResync.mock.calls).toEqual([[7]]);
   });
 
+  it('tells, in the form, that a smaller pending number is kept; the sentence is a polite live region', async () => {
+    open({ story: story({ resyncFrom: 30 }) });
+    await press('Đăng lại từ chương…');
+    expect(says('Đang chờ đăng lại từ chương 30: số nhỏ hơn sẽ được giữ.')).toBe(true);
+    fireEvent.change(input(), { target: { value: '40' } });
+    expect(screen.getByText(/Server sẽ ghi đè chương 40/).closest('[aria-live="polite"]')).not.toBeNull();
+  });
+
+  it('does not mention a kept number in the form when nothing waits', async () => {
+    open({ story: story() });
+    await press('Đăng lại từ chương…');
+    expect(says(/số nhỏ hơn sẽ được giữ/)).toBe(false);
+  });
+
   it.each([[{}], [{ resyncFrom: null }]])('shows no request for %j (also an older server)', (patch) => {
     open({ story: story(patch) });
     expect(says(/Sẽ đăng lại chương/)).toBe(false);

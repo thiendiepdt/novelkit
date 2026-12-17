@@ -518,11 +518,13 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
                 className="w-24 px-2 py-1 rounded-lg bg-bg-primary border border-border-main text-text-primary tabular-nums focus:outline-none focus:border-gold/50"
               />
             </label>
-            {resyncFrom !== null && (
-              <p className="text-text-secondary break-words">
-                Server sẽ ghi đè chương {resyncFrom} → {story.ttcLastChapter} trên TTC bằng bản đang có trên server, ngay ở lượt kế, không chờ lịch.
-              </p>
+            {story.resyncFrom != null && (
+              <p className="text-text-secondary break-words">Đang chờ đăng lại từ chương {story.resyncFrom}: số nhỏ hơn sẽ được giữ.</p>
             )}
+            <p aria-live="polite" className="text-text-secondary break-words empty:hidden">
+              {resyncFrom !== null &&
+                `Server sẽ ghi đè chương ${resyncFrom} → ${story.ttcLastChapter} trên TTC bằng bản đang có trên server, ngay ở lượt kế, không chờ lịch.`}
+            </p>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <button type="button" onClick={() => setQuestion(null)} className={PLAIN}>

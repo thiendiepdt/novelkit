@@ -77,7 +77,7 @@ export function NewChaptersTopic() {
         </p>
         <p>
           <strong className="text-text-primary">Truyện trên server:</strong> bấm <Ui>Đẩy chương mới</Ui>. App cho biết chương nào sẽ bị ghi đè và hỏi lại trước khi làm. Server chỉ tự
-          đăng lại chương nào đổi tên hoặc lệch số chữ nhiều. Sửa nhẹ thì nó không tự lên TTC, nên sau khi đẩy hãy bấm <Ui>Đăng lại từ chương…</Ui> rồi
+          đăng lại chương nào đổi tên hoặc lệch số chữ quá 3%. Sửa nhẹ (tên không đổi và số chữ lệch không quá 3%) thì nó không tự lên TTC, nên sau khi đẩy hãy bấm <Ui>Đăng lại từ chương…</Ui> rồi
           nhập chương đầu tiên bạn đã sửa. Ở lượt kế, server ghi đè từ chương đó tới chương mới nhất đang có trên TTC, không chờ lịch.
         </p>
         <Note kind="warn">
