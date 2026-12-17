@@ -46,6 +46,16 @@ const QUESTIONS: { question: string; answer: ReactNode }[] = [
     answer: 'Không nên. Ai có key cũng thấy và điều khiển được mọi truyện gắn với key đó. Mỗi người nên xin một key riêng.',
   },
   {
+    question: 'Sửa chính tả chương cũ mà TTC vẫn là bản cũ?',
+    answer: (
+      <>
+        Server chỉ thấy tên chương và số chữ, nên sửa nhẹ thì nó không biết chương đã đổi. Đẩy chương lên server xong, bấm <Ui>Đăng lại từ chương…</Ui>{' '}
+        rồi nhập chương đầu tiên bạn đã sửa. Ở lượt kế server ghi đè từ chương đó tới chương mới nhất trên TTC. Xem bài{' '}
+        <TopicLink to="chuong-moi">Khi có chương mới</TopicLink>.
+      </>
+    ),
+  },
+  {
     question: 'Lỡ đăng sai thì sửa thế nào?',
     answer: (
       <>

@@ -589,6 +589,19 @@ fn action_path(story_id: i64, action: &str) -> Result<String, BoardError> {
     }
 }
 
+/// The request of `board_story_resync`: a chapter number asks for the repost, none cancels it.
+fn resync_request(story_id: i64, from: Option<i64>) -> (reqwest::Method, String, Option<Value>) {
+    let path = id_path(story_id, "/resync");
+    match from {
+        Some(from) => (
+            reqwest::Method::POST,
+            path,
+            Some(serde_json::json!({ "from": from })),
+        ),
+        None => (reqwest::Method::DELETE, path, None),
+    }
+}
+
 fn id_path(story_id: i64, rest: &str) -> String {
     format!("/api/stories/{}{}", story_id, rest)
 }
@@ -715,6 +728,19 @@ pub async fn board_story_action(
         Some(&serde_json::json!({})),
     )
     .await
+}
+
+/// Ask the server to post the chapters on TTC again from chapter `from` (`Some`), or take the
+/// request back (`None`). Answers with the refreshed story.
+#[tauri::command]
+pub async fn board_story_resync(
+    api_key: String,
+    story_id: i64,
+    from: Option<i64>,
+) -> Result<Value, BoardError> {
+    let key = resolve_key(&api_key)?;
+    let (method, path, body) = resync_request(story_id, from);
+    call(method, &path, &key, body.as_ref()).await
 }
 
 #[tauri::command]
@@ -1311,6 +1337,18 @@ mod tests {
         for bad in ["", "delete", "pause/../x", "Pause"] {
             assert_eq!(action_path(5, bad).unwrap_err().code, "bad_action");
         }
+    }
+
+    #[test]
+    fn a_resync_is_asked_with_a_post_and_taken_back_with_a_delete() {
+        let (method, path, body) = resync_request(5, Some(30));
+        assert_eq!(method, Method::POST);
+        assert_eq!(path, "/api/stories/5/resync");
+        assert_eq!(body, Some(json!({ "from": 30 })));
+        let (method, path, body) = resync_request(5, None);
+        assert_eq!(method, Method::DELETE);
+        assert_eq!(path, "/api/stories/5/resync");
+        assert_eq!(body, None);
     }
 
     #[test]

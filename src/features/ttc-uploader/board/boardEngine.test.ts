@@ -185,6 +185,9 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
     storyAction: vi.fn<BoardClient['storyAction']>(async (_key, id, action) =>
       onServer(id, (s) => ({ ...s, status: action === 'pause' ? 'paused' : 'running' })),
     ),
+    storyResync: vi.fn<BoardClient['storyResync']>(async (_key, id, from) =>
+      onServer(id, (s) => ({ ...s, resyncFrom: from })),
+    ),
     removeStory: vi.fn<BoardClient['removeStory']>(async (_key, id) => {
       server.stories = server.stories.filter((s) => s.id !== id);
       return { deleted: true };
@@ -254,6 +257,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       createStory: (key, input) => world.createStory(key, input),
       updateSettings: (key, id, settings) => world.updateSettings(key, id, settings),
       storyAction: (key, id, action) => world.storyAction(key, id, action),
+      storyResync: (key, id, from) => world.storyResync(key, id, from),
       removeStory: (key, id) => world.removeStory(key, id),
       push: (key, id, sourceMode, originals) => world.push(key, id, sourceMode, originals),
     },
@@ -1846,6 +1850,27 @@ describe('BoardEngine: pause, resume and remove', () => {
       ['me:secret-key', 107, 'pause'],
       ['me:secret-key', 107, 'resume'],
     ]);
+  });
+
+  it('asks for a repost from a chapter and takes the request back', async () => {
+    const { world, engine } = await withStory();
+    expect(engine.storyOf(7)?.resyncFrom ?? null).toBeNull();
+    await engine.requestResync(7, 30);
+    expect(engine.storyOf(7)?.resyncFrom).toBe(30);
+    await engine.cancelResync(7);
+    expect(engine.storyOf(7)?.resyncFrom).toBeNull();
+    expect(world.storyResync.mock.calls).toEqual([
+      ['me:secret-key', 107, 30],
+      ['me:secret-key', 107, null],
+    ]);
+  });
+
+  it('keeps the story as it was when the server refuses a repost', async () => {
+    const { world, engine } = await withStory();
+    world.storyResync.mockRejectedValueOnce(new BoardApiError(400, 'not_on_ttc', 'Chương 500 chưa lên TTC'));
+    await expect(engine.requestResync(7, 500)).rejects.toMatchObject({ code: 'not_on_ttc' });
+    expect(engine.storyOf(7)?.resyncFrom ?? null).toBeNull();
+    expect(engine.storyOf(7)?.status).toBe('running');
   });
 
   it('removes: unlocked, its folder forgotten, the settings those of the chapters on TTC', async () => {

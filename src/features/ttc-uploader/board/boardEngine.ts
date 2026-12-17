@@ -317,6 +317,16 @@ export class BoardEngine {
     return this.act(bookId, 'Đang chạy lại', 'resume');
   }
 
+  /** Have the server post the chapters on TTC again, from chapter `from` to the last one there. */
+  requestResync(bookId: number, from: number): Promise<void> {
+    return this.resync(bookId, 'Đang gửi yêu cầu đăng lại', from);
+  }
+
+  /** Take a request for a repost back. */
+  cancelResync(bookId: number): Promise<void> {
+    return this.resync(bookId, 'Đang huỷ yêu cầu đăng lại', null);
+  }
+
   /**
    * Take a story off the server; its chapters on TTC stay. Edits that were not saved are undone
    * (`setLists`).
@@ -345,6 +355,13 @@ export class BoardEngine {
     return this.command(bookId, text, async (key) => {
       const { id } = this.storyOnServer(bookId);
       this.setStory(await this.send(key, (client) => client.storyAction(key, id, action)));
+    });
+  }
+
+  private resync(bookId: number, text: string, from: number | null): Promise<void> {
+    return this.command(bookId, text, async (key) => {
+      const { id } = this.storyOnServer(bookId);
+      this.setStory(await this.send(key, (client) => client.storyResync(key, id, from)));
     });
   }
 

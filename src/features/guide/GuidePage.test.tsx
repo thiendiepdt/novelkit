@@ -43,6 +43,16 @@ describe('GuidePage', () => {
     for (const target of targets) expect(TOPICS.map((t) => `/huong-dan/${t.id}`)).toContain(target);
   });
 
+  it('tells how to repost a chapter whose edit is too small to be noticed', () => {
+    const { container } = open('/huong-dan/chuong-moi');
+    const section = [...container.querySelectorAll('section')].find((s) => s.textContent?.includes('Sửa một chương đã đăng'));
+    expect(section?.textContent).toContain('Đăng lại từ chương…');
+    expect(section?.textContent).toContain('Upload theo khoảng');
+    expect(section?.textContent).toContain('Đẩy chương mới');
+    open('/huong-dan/hoi-dap');
+    expect(screen.getByText('Sửa chính tả chương cũ mà TTC vẫn là bản cũ?')).toBeTruthy();
+  });
+
   it('shows which chapters each upload mode sends', () => {
     open('/huong-dan/dang-chuong');
     const sent = () => within(screen.getByRole('list', { name: 'Khi bấm Upload' })).getAllByRole('listitem').map((li) => li.textContent);

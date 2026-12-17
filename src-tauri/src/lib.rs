@@ -80,6 +80,7 @@ pub fn run() {
             board_server::board_create_story,
             board_server::board_update_settings,
             board_server::board_story_action,
+            board_server::board_story_resync,
             board_server::board_remove_story,
             board_server::board_push,
             // Settings store (replaces the webview localStorage on desktop)

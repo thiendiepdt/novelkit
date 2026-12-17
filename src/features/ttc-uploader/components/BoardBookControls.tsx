@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { CloudUpload, ExternalLink, Loader2, Pause, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { CloudUpload, ExternalLink, Loader2, Pause, Play, RefreshCw, Repeat2, Trash2 } from 'lucide-react';
 import { useSettingsModal } from '@/features/settings/context/SettingsModalContext';
 import { useSettings } from '@/features/settings/hooks/useSettings';
 import { Tooltip } from '@/shared/components';
@@ -32,10 +32,13 @@ type Publish = 'launch' | 'push';
 type Question =
   | { kind: 'publish'; action: Publish; check: Extract<FolderCheck, { kind: 'ready' }> }
   | { kind: 'save' }
+  | { kind: 'resync' }
   | { kind: 'remove' };
 
 const BUTTON =
   'px-3 py-1.5 text-xs rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 whitespace-nowrap';
+const NOTHING_ON_TTC = 'Truyện chưa có chương nào trên TTC';
+
 const GOLD = `${BUTTON} font-bold bg-gold text-bg-primary hover:bg-gold/90`;
 const PLAIN = `${BUTTON} font-medium bg-bg-hover border border-border-main text-text-primary hover:border-gold/50`;
 const DANGER = `${BUTTON} font-medium bg-crimson/10 text-crimson hover:bg-crimson/20`;
@@ -113,6 +116,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   /** An action given here is not over; what to say while the engine has no step to show for it. */
   const [waiting, setWaiting] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  /** The chapter typed in the form of a repost. */
+  const [resyncText, setResyncText] = useState('');
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
@@ -159,6 +164,9 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   const step = snapshot.activity?.bookId === book.id ? snapshot.activity.text : (waiting ?? (queued ? QUEUED : null));
   const busy = step !== null;
   const status = story && boardStatus(story);
+  /** The chapter typed for a repost, when it is one that is on TTC. */
+  const typed = Number(resyncText);
+  const resyncFrom = story && resyncText.trim() !== '' && Number.isInteger(typed) && typed >= 1 && typed <= story.ttcLastChapter ? typed : null;
 
   const publishBlock = story
     ? unsaved
@@ -376,6 +384,19 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
                 )}
                 <button
                   type="button"
+                  disabled={busy || story.ttcLastChapter < 1}
+                  title={story.ttcLastChapter < 1 ? NOTHING_ON_TTC : undefined}
+                  aria-describedby={why}
+                  onClick={() => {
+                    setResyncText('');
+                    setQuestion({ kind: 'resync' });
+                  }}
+                  className={PLAIN}
+                >
+                  <Repeat2 size={13} /> Đăng lại từ chương…
+                </button>
+                <button
+                  type="button"
                   disabled={busy}
                   aria-describedby={why}
                   onClick={() => setQuestion({ kind: 'remove' })}
@@ -402,6 +423,23 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
               Mở trên web <ExternalLink size={11} />
             </button>
           </div>
+
+          {story.resyncFrom != null && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <p className="text-[11px] text-gold">
+                Sẽ đăng lại chương {story.resyncFrom} → {story.ttcLastChapter} ở lượt kế.
+              </p>
+              <button
+                type="button"
+                disabled={busy || !usable}
+                aria-describedby={why}
+                onClick={() => void run(() => engine.cancelResync(book.id))}
+                className={PLAIN}
+              >
+                Huỷ
+              </button>
+            </div>
+          )}
 
           {unsaved && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2.5 py-1.5 rounded-lg border border-gold/30 bg-gold/10">
@@ -463,6 +501,44 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
         >
           Đổi cách chia sẽ chia lại toàn bộ và ghi đè trên TTC các chương đã đăng có thay đổi.
         </Ask>
+      )}
+      {question?.kind === 'resync' && story && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-2.5 py-1.5 rounded-lg border border-gold/30 bg-gold/10">
+          <div className="flex-1 basis-72 min-w-0 flex flex-col gap-1.5 text-[11px]">
+            <label className="flex items-center gap-2 text-text-secondary">
+              <span className="whitespace-nowrap">Đăng lại từ chương</span>
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={story.ttcLastChapter}
+                step={1}
+                value={resyncText}
+                onChange={(e) => setResyncText(e.target.value)}
+                className="w-24 px-2 py-1 rounded-lg bg-bg-primary border border-border-main text-text-primary tabular-nums focus:outline-none focus:border-gold/50"
+              />
+            </label>
+            {resyncFrom !== null && (
+              <p className="text-text-secondary break-words">
+                Server sẽ ghi đè chương {resyncFrom} → {story.ttcLastChapter} trên TTC bằng bản đang có trên server, ngay ở lượt kế, không chờ lịch.
+              </p>
+            )}
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <button type="button" onClick={() => setQuestion(null)} className={PLAIN}>
+              Thôi
+            </button>
+            <button
+              type="button"
+              disabled={busy || !usable || resyncFrom === null}
+              aria-describedby={why}
+              onClick={() => resyncFrom !== null && void run(() => engine.requestResync(book.id, resyncFrom))}
+              className={GOLD}
+            >
+              Đăng lại
+            </button>
+          </div>
+        </div>
       )}
       {question?.kind === 'remove' && (
         <Ask

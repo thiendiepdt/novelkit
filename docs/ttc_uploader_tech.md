@@ -99,6 +99,7 @@ Outside `ttc/`, `src-tauri/src/board_server.rs` holds the calls to the update-bo
 | `board_create_story` | board_server | Put a story on the server with its settings |
 | `board_update_settings` | board_server | Save the changed settings of a story |
 | `board_story_action` | board_server | `pause` / `resume` a story (anything else is refused without a request) |
+| `board_story_resync` | board_server | `from` set: ask the server to post the chapters on TTC again from that chapter (POST `/resync`); `from` null: take the request back (DELETE) |
 | `board_story_parts` | board_server | Chapters of a story as the server posts them (`/api/stories/:id/parts`) |
 | `board_history` | board_server | Latest 100 posts of the server, all stories (`/api/history`) |
 | `board_remove_story` | board_server | Take a story off the server (chapters on TTC stay) |

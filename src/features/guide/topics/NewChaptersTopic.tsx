@@ -71,14 +71,19 @@ export function NewChaptersTopic() {
       </Section>
 
       <Section title="Sửa một chương đã đăng">
+        <p>Sửa file trong folder trước. Cách đăng lại tùy truyện.</p>
         <p>
-          Sửa file trong folder trước. Truyện thường thì đăng lại bằng <Ui>Upload theo khoảng</Ui>, xem bài{' '}
-          <TopicLink to="dang-chuong">Đăng chương lên TTC</TopicLink>. Truyện trên server thì bấm <Ui>Đẩy chương mới</Ui>, app cho biết chương nào
-          sẽ bị ghi đè và hỏi lại trước khi làm.
+          <strong className="text-text-primary">Truyện thường:</strong> đăng lại bằng <Ui>Upload theo khoảng</Ui>, xem bài <TopicLink to="dang-chuong">Đăng chương lên TTC</TopicLink>.
+        </p>
+        <p>
+          <strong className="text-text-primary">Truyện trên server:</strong> bấm <Ui>Đẩy chương mới</Ui>. App cho biết chương nào sẽ bị ghi đè và hỏi lại trước khi làm. Server chỉ tự
+          đăng lại chương nào đổi tên hoặc lệch số chữ nhiều. Sửa nhẹ thì nó không tự lên TTC, nên sau khi đẩy hãy bấm <Ui>Đăng lại từ chương…</Ui> rồi
+          nhập chương đầu tiên bạn đã sửa. Ở lượt kế, server ghi đè từ chương đó tới chương mới nhất đang có trên TTC, không chờ lịch.
         </p>
         <Note kind="warn">
-          App nhận ra chương bị sửa nhờ tên chương và số chữ. Nếu chỉ sửa vài lỗi chính tả, số chữ gần như không đổi nên app coi là giống nhau. Với
-          truyện thường, hãy đăng lại đúng chương ấy bằng <Ui>Upload theo khoảng</Ui>.
+          App và server nhận ra chương bị sửa nhờ tên chương và số chữ. Nếu chỉ sửa vài lỗi chính tả hay đổi tên một nhân vật, số chữ gần như không đổi
+          nên coi như giống nhau và chương trên TTC vẫn là bản cũ. Với truyện thường, hãy đăng lại đúng chương ấy bằng <Ui>Upload theo khoảng</Ui>. Với
+          truyện trên server, hãy dùng <Ui>Đăng lại từ chương…</Ui>.
         </Note>
       </Section>
     </>

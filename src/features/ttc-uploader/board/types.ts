@@ -68,6 +68,8 @@ export interface StoryView {
   partsStale: boolean;
   lastError: string | null;
   failCount: number;
+  /** First chapter the server will post again at its next turn; null or missing (an older server): none asked. */
+  resyncFrom?: number | null;
   ownerName?: string;
 }
 

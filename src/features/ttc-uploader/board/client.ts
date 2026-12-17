@@ -38,6 +38,8 @@ async function call<T>(command: string, args: Record<string, unknown>): Promise<
   }
 }
 
+const RESYNC_UNSUPPORTED = 'Server chưa hỗ trợ đăng lại từ chương: nhờ người quản lý server cập nhật.';
+
 /** One original chapter sent to the server. */
 export interface OriginalInput {
   splitOrdinal: number;
@@ -80,6 +82,18 @@ export const boardClient = {
     call<StoryView>('board_update_settings', { apiKey, storyId, settings }),
   storyAction: (apiKey: string, storyId: number, action: 'pause' | 'resume') =>
     call<StoryView>('board_story_action', { apiKey, storyId, action }),
+  /** Ask the server to post the chapters on TTC again from chapter `from`; null takes the request back. */
+  storyResync: async (apiKey: string, storyId: number, from: number | null): Promise<StoryView> => {
+    try {
+      return await call<StoryView>('board_story_resync', { apiKey, storyId, from });
+    } catch (e) {
+      // An older server has no such endpoint: its "no such route" is not about the story.
+      if (e instanceof BoardApiError && e.status === 404 && (e.code === 'bad_response' || (e.code === 'not_found' && /endpoint/i.test(e.message)))) {
+        throw new BoardApiError(404, 'resync_unsupported', RESYNC_UNSUPPORTED);
+      }
+      throw e;
+    }
+  },
   removeStory: (apiKey: string, storyId: number) => call<{ deleted: boolean }>('board_remove_story', { apiKey, storyId }),
   push: (apiKey: string, storyId: number, sourceMode: SourceMode, originals: OriginalInput[]) =>
     call<{ story: StoryView; sent: number; total: number }>('board_push', { apiKey, storyId, sourceMode, originals }),

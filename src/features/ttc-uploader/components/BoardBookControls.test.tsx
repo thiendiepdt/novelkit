@@ -140,6 +140,8 @@ function open({ story: listed, lock = null, snapshot: patch, account = 'me', upl
     undoSettings: vi.fn<BoardEngine['undoSettings']>(),
     pause: vi.fn<BoardEngine['pause']>(async () => {}),
     resume: vi.fn<BoardEngine['resume']>(async () => {}),
+    requestResync: vi.fn<BoardEngine['requestResync']>(async () => {}),
+    cancelResync: vi.fn<BoardEngine['cancelResync']>(async () => {}),
     remove: vi.fn<BoardEngine['remove']>(async () => {}),
     forget: vi.fn<BoardEngine['forget']>(),
     refresh: vi.fn<BoardEngine['refresh']>(async () => {}),
@@ -433,7 +435,7 @@ describe('BoardBookControls: a story on the server', () => {
     expect(says('120/450 chương gốc đã lên TTC')).toBe(true);
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('120');
     expect(says('Đổi "Sắp xếp" hay "Dòng đầu = tên chương" thì phải đẩy lại folder.')).toBe(true);
-    expect(buttons()).toEqual(['Đẩy chương mới', 'Tạm dừng', 'Gỡ khỏi server', 'Mở trên web']);
+    expect(buttons()).toEqual(['Đẩy chương mới', 'Tạm dừng', 'Đăng lại từ chương…', 'Gỡ khỏi server', 'Mở trên web']);
     await press('Mở trên web');
     expect(openExternal.mock.calls).toEqual([['https://ttc.vn-converter.org/truyen/12']]);
   });
@@ -545,7 +547,7 @@ describe('BoardBookControls: a story on the server', () => {
     type('Mỗi lượt', '2');
     world.show({ activity: { bookId: 8, text: 'Đang đẩy chương 1/9' } });
     expect(says('Đang đẩy chương 1/9')).toBe(false);
-    expect(enabled()).toEqual(['Tạm dừng', 'Gỡ khỏi server', 'Mở trên web', 'Hoàn tác', 'Lưu lên server']);
+    expect(enabled()).toEqual(['Tạm dừng', 'Đăng lại từ chương…', 'Gỡ khỏi server', 'Mở trên web', 'Hoàn tác', 'Lưu lên server']);
     world.show({ activity: { bookId: 7, text: 'Đang đẩy chương 200/450' } });
     expect(says('Đang đẩy chương 200/450')).toBe(true);
     expect(enabled()).toEqual(['Mở trên web']);
@@ -561,7 +563,7 @@ describe('BoardBookControls: a story on the server', () => {
     world.show({ activity: { bookId: 7, text: 'Đang đọc folder' }, busyBooks: [7] });
     expect([says(QUEUED), says('Đang đọc folder')]).toEqual([false, true]);
     world.show({ activity: null, busyBooks: [8] });
-    expect(enabled()).toEqual(['Đẩy chương mới', 'Tạm dừng', 'Gỡ khỏi server', 'Mở trên web']);
+    expect(enabled()).toEqual(['Đẩy chương mới', 'Tạm dừng', 'Đăng lại từ chương…', 'Gỡ khỏi server', 'Mở trên web']);
   });
 
   it('is removed only after a second press, which says that TTC keeps its chapters', async () => {
@@ -583,6 +585,71 @@ describe('BoardBookControls: a story on the server', () => {
     world.show({ stories: [] });
     expect(buttons()).toEqual(['Đưa lên server']);
     expect(field('Mỗi lượt').value).toBe('1');
+  });
+});
+
+describe('BoardBookControls: repost from a chapter', () => {
+  const input = () => screen.getByLabelText<HTMLInputElement>('Đăng lại từ chương');
+  const SENTENCE = 'Server sẽ ghi đè chương 30 → 180 trên TTC bằng bản đang có trên server, ngay ở lượt kế, không chờ lịch.';
+
+  it('asks for the chapter, says what will be overwritten, and sends it', async () => {
+    const world = open({ story: story() });
+    await press('Đăng lại từ chương…');
+    expect(input().min).toBe('1');
+    expect(input().max).toBe('180');
+    expect(button('Đăng lại').disabled).toBe(true);
+    fireEvent.change(input(), { target: { value: '30' } });
+    expect(says(SENTENCE)).toBe(true);
+    expect(button('Đăng lại').disabled).toBe(false);
+    await press('Đăng lại');
+    expect(world.requestResync.mock.calls).toEqual([[7, 30]]);
+    expect(screen.queryByLabelText('Đăng lại từ chương')).toBeNull();
+  });
+
+  it.each(['0', '181', '2.5', ''])('does not send %j', async (value) => {
+    const world = open({ story: story() });
+    await press('Đăng lại từ chương…');
+    fireEvent.change(input(), { target: { value } });
+    expect(button('Đăng lại').disabled).toBe(true);
+    expect(world.requestResync).not.toHaveBeenCalled();
+  });
+
+  it('can be dropped with "Thôi"', async () => {
+    const world = open({ story: story() });
+    await press('Đăng lại từ chương…');
+    await press('Thôi');
+    expect(screen.queryByLabelText('Đăng lại từ chương')).toBeNull();
+    expect(world.requestResync).not.toHaveBeenCalled();
+  });
+
+  it('cannot be asked while nothing is on TTC', () => {
+    open({ story: story({ ttcLastChapter: 0 }) });
+    const b = button('Đăng lại từ chương…');
+    expect(b.disabled).toBe(true);
+    expect(b.title).toBe('Truyện chưa có chương nào trên TTC');
+  });
+
+  it('says why the server refused, without crashing, also an old server', async () => {
+    const world = open({ story: story() });
+    world.requestResync.mockRejectedValueOnce(new BoardApiError(404, 'resync_unsupported', 'Server chưa hỗ trợ đăng lại từ chương: nhờ người quản lý server cập nhật.'));
+    await press('Đăng lại từ chương…');
+    fireEvent.change(input(), { target: { value: '30' } });
+    await press('Đăng lại');
+    expect(alerts()).toEqual(['Server chưa hỗ trợ đăng lại từ chương: nhờ người quản lý server cập nhật.']);
+    expect(buttons()).toContain('Đăng lại từ chương…');
+  });
+
+  it('shows a request that waits, and takes it back', async () => {
+    const world = open({ story: story({ resyncFrom: 30 }) });
+    expect(says('Sẽ đăng lại chương 30 → 180 ở lượt kế.')).toBe(true);
+    await press('Huỷ');
+    expect(world.cancelResync.mock.calls).toEqual([[7]]);
+  });
+
+  it.each([[{}], [{ resyncFrom: null }]])('shows no request for %j (also an older server)', (patch) => {
+    open({ story: story(patch) });
+    expect(says(/Sẽ đăng lại chương/)).toBe(false);
+    expect(buttons()).not.toContain('Huỷ');
   });
 });
 

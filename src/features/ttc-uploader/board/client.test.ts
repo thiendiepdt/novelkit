@@ -78,6 +78,8 @@ describe('boardClient', () => {
       { apiKey: 'k:1', storyId: 7, settings },
     ],
     ['storyAction', 'board_story_action', () => boardClient.storyAction('k:1', 7, 'pause'), { apiKey: 'k:1', storyId: 7, action: 'pause' }],
+    ['storyResync (ask)', 'board_story_resync', () => boardClient.storyResync('k:1', 7, 30), { apiKey: 'k:1', storyId: 7, from: 30 }],
+    ['storyResync (cancel)', 'board_story_resync', () => boardClient.storyResync('k:1', 7, null), { apiKey: 'k:1', storyId: 7, from: null }],
     ['removeStory', 'board_remove_story', () => boardClient.removeStory('k:1', 7), { apiKey: 'k:1', storyId: 7 }],
     [
       'push',
@@ -92,6 +94,26 @@ describe('boardClient', () => {
     await run();
     expect(invokeMock).toHaveBeenCalledTimes(1);
     expect(invokeMock).toHaveBeenCalledWith(command, args);
+  });
+
+  it.each([
+    ['an unknown endpoint', { status: 404, code: 'not_found', message: 'Không tìm thấy endpoint' }],
+    ['a page that is not JSON', { status: 404, code: 'bad_response', message: 'Server nổi bảng trả dữ liệu không đọc được (HTTP 404).' }],
+  ])('says an old server cannot repost, for %s', async (_name, rust) => {
+    invokeMock.mockRejectedValue(rust);
+    const err = await boardClient.storyResync('k:1', 7, 30).catch((e) => e);
+    expect(err).toBeInstanceOf(BoardApiError);
+    expect(err.code).toBe('resync_unsupported');
+    expect(describeBoardError(err)).toBe('Server chưa hỗ trợ đăng lại từ chương: nhờ người quản lý server cập nhật.');
+  });
+
+  it('keeps the other refusals of a repost as they are', async () => {
+    invokeMock.mockRejectedValue({ status: 400, code: 'not_on_ttc', message: 'Chương 500 chưa lên TTC' });
+    const err = await boardClient.storyResync('k:1', 7, 500).catch((e) => e);
+    expect([err.code, describeBoardError(err)]).toEqual(['not_on_ttc', 'Chương 500 chưa lên TTC']);
+    // A story that is not there is still a 404 about the story.
+    invokeMock.mockRejectedValue({ status: 404, code: 'not_found', message: 'Không tìm thấy truyện' });
+    expect(await boardClient.storyResync('k:1', 7, 3).catch((e) => e.code)).toBe('not_found');
   });
 
   it('throws a BoardApiError built from the Rust error', async () => {
