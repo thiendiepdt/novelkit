@@ -466,6 +466,30 @@ mod create_story_tests {
     }
 
     #[test]
+    fn a_proxy_that_refuses_the_login_of_a_tunnel_says_so() {
+        // TTC is https: the client asks the proxy for a CONNECT tunnel, and a 407 there comes
+        // back as an error ("tunnel error: proxy authorization required"), not as a response.
+        let (port, proxy_side) = one_shot_server(
+            "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string(),
+        );
+        let proxy = parse_proxy(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();
+        let client = client_through(&proxy).unwrap();
+        let error = tauri::async_runtime::block_on(create_story_with(
+            &client,
+            "https://ttc.invalid",
+            "sess",
+            "UA",
+            fields(),
+            Some(&proxy),
+        ))
+        .unwrap_err();
+        let request = proxy_side.join().unwrap();
+        assert!(request.starts_with("CONNECT ttc.invalid:443 "), "{request}");
+        assert_eq!(error, REFUSED_LOGIN);
+    }
+
+    #[test]
     fn an_unreachable_proxy_names_its_host_and_hides_the_login() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let proxy = parse_proxy(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();

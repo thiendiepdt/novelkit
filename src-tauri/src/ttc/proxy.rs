@@ -93,8 +93,12 @@ pub fn describe_send_error(error: &reqwest::Error, proxy: &ParsedProxy) -> Strin
         source = cause.source();
     }
     let lower = chain.to_ascii_lowercase();
-    // An https target meets the 407 in the CONNECT, as an error rather than a response.
-    if lower.contains("407") || lower.contains("proxy authentication") {
+    // An https target (TTC) meets the 407 in the CONNECT, as an error rather than a response:
+    // "tunnel error: proxy authorization required".
+    if lower.contains("407")
+        || lower.contains("proxy authentication")
+        || lower.contains("proxy authorization")
+    {
         return refused_login(proxy);
     }
     format!(
