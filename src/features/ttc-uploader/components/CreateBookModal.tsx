@@ -1,7 +1,9 @@
 import { AlertTriangle, Ban, Check, ImageDown, ImagePlus, Plus, RotateCw, Scissors, Sparkles, Trash2 } from 'lucide-react';
 import { Select } from '@/shared/components';
+import { useId } from 'react';
 import { useSettingsModal } from '@/features/settings/context/SettingsModalContext';
 import { useCreateBook } from '../hooks/useCreateBook';
+import { PROXY_UNUSABLE } from '../proxy';
 import type { CreateBookResult } from '../hooks/useCreateBook';
 import { BOOK_TYPE_OPTIONS, GENDER_OPTIONS, LENGTH_OPTIONS } from '../constants';
 import { SOURCE_NAMES } from '../sources';
@@ -66,6 +68,8 @@ export function CreateBookModal({ onClose, onSuccess }: CreateBookModalProps) {
   const isOriginal = data.type === 'sang-tac';
   const aiRunning = book.aiStep !== null;
   const busy = book.submitting || aiRunning;
+  const proxyNoteId = useId();
+  const proxyBad = book.proxy.kind === 'bad';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -497,6 +501,11 @@ export function CreateBookModal({ onClose, onSuccess }: CreateBookModalProps) {
               </button>
             ) : (
               <>
+                {book.proxy.kind !== 'off' && (
+                  <p id={proxyNoteId} className={`mr-auto self-center text-xs break-words ${proxyBad ? 'text-crimson' : 'text-text-secondary'}`}>
+                    {book.proxy.kind === 'on' ? `Gửi form tạo truyện qua proxy ${book.proxy.host}` : PROXY_UNUSABLE}
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={onClose}
@@ -509,7 +518,8 @@ export function CreateBookModal({ onClose, onSuccess }: CreateBookModalProps) {
                   type="submit"
                   form="createBookForm"
                   // While the cover is still downloading, submitting would create the story without it.
-                  disabled={busy || book.loading || book.loadingCover || !form || book.copyright.blocked}
+                  disabled={busy || book.loading || book.loadingCover || !form || book.copyright.blocked || proxyBad}
+                  aria-describedby={proxyBad ? proxyNoteId : undefined}
                   className="px-6 py-2 bg-gold text-bg-primary font-bold text-sm rounded-lg hover:bg-gold/90 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   {book.submitting ? (

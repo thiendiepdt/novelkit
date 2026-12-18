@@ -57,16 +57,14 @@ describe('TtcProxySettingsSection', () => {
 
   it('reads settings saved before the proxy existed as off and empty', () => {
     localStorage.setItem('nk_global_settings', JSON.stringify({ boardServer: { apiKey: 'a:b' } }));
-    let seen: TtcProxySettings | undefined;
     function Probe() {
-      seen = useSettings().settings.ttcProxy;
-      return null;
+      return <p data-testid="proxy">{JSON.stringify(useSettings().settings.ttcProxy) ?? 'missing'}</p>;
     }
     render(
       <SettingsProvider>
         <Probe />
       </SettingsProvider>,
     );
-    expect(seen).toEqual({ enabled: false, url: '' });
+    expect(JSON.parse(screen.getByTestId('proxy').textContent ?? '')).toEqual({ enabled: false, url: '' });
   });
 });

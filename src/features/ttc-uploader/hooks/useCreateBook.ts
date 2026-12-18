@@ -6,6 +6,7 @@ import { uploadCover } from '../api';
 import { aiFillBook, isAiConfigured } from '../ai/client';
 import { titleUsesToi } from '../ai/fill';
 import { checkCopyright, EMPTY_CREATE_BOOK, fetchCreateBookForm, submitCreateBook } from '../createBookApi';
+import { createStoryProxy, PROXY_UNUSABLE } from '../proxy';
 import { detectChapterLookup, detectSource, fetchSourceBook, fetchSourceCover, SOURCE_LABELS } from '../sources';
 import type { SourceBook } from '../sources';
 import type { BookType, CreateBookData, CreateBookForm, PendingCover } from '../types';
@@ -38,6 +39,8 @@ export function useCreateBook() {
   const { settings } = useSettings();
   const ai = settings.ai;
   const aiConfigured = isAiConfigured(ai);
+  /** Only the create-story request itself goes through it. */
+  const proxy = createStoryProxy(settings.ttcProxy);
 
   const [form, setForm] = useState<CreateBookForm | null>(null);
   const [loading, setLoading] = useState(true);
@@ -373,11 +376,16 @@ export function useCreateBook() {
       setError('Tên tiếng Trung này nằm trong danh sách bản quyền bị chặn của TTC.');
       return null;
     }
+    // Turned on but unusable: sending it direct would meet the very limit the proxy is for.
+    if (proxy.kind === 'bad') {
+      setError(PROXY_UNUSABLE);
+      return null;
+    }
 
     setSubmitting(true);
     setError(null);
     try {
-      const bookId = await submitCreateBook(form.csrfToken, data);
+      const bookId = await submitCreateBook(form.csrfToken, data, proxy.kind === 'on' ? proxy.url : null);
 
       let coverError: string | null = null;
       if (cover) {
@@ -401,7 +409,7 @@ export function useCreateBook() {
     } finally {
       setSubmitting(false);
     }
-  }, [form, submitting, copyright.blocked, data, cover]);
+  }, [form, submitting, copyright.blocked, proxy, data, cover]);
 
   /**
    * Upload the pending cover again for the story that was just created. TTC's gateway
@@ -434,6 +442,7 @@ export function useCreateBook() {
     notice,
     aiStep,
     aiConfigured,
+    proxy,
     copyright,
     submitting,
     result,

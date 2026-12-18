@@ -91,10 +91,12 @@ interface CreateStoryResponse {
 /**
  * Create the story. Resolves with its id (null if TTC's answer did not carry one);
  * rejects with TTC's own message when it refuses (duplicate story, banned words, ...).
+ * `proxy`: the address this one request goes through (null: direct).
  */
-export async function submitCreateBook(csrfToken: string, data: CreateBookData): Promise<number | null> {
+export async function submitCreateBook(csrfToken: string, data: CreateBookData, proxy: string | null = null): Promise<number | null> {
   const resp = await invoke<CreateStoryResponse>('ttc_create_story', {
     fields: buildCreateBookFields(csrfToken, data),
+    proxy,
   });
   if (!resp.success) {
     throw new Error(resp.message || 'TTC từ chối đăng truyện (không rõ lý do)');

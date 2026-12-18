@@ -35,6 +35,10 @@ export function ToolsTopic() {
             Truyện mới nằm ở tab <Ui>Chờ duyệt</Ui> tới khi TTC duyệt.
           </Step>
         </Steps>
+        <Note>
+          TTC giới hạn việc tạo truyện mới theo IP. Có proxy thì bấm bánh răng ở góc trên, chọn mục <Ui>TTC Uploader</Ui>, bật
+          <Ui>Dùng proxy khi tạo truyện mới</Ui> rồi dán địa chỉ proxy. Chỉ bước gửi form tạo truyện đi qua proxy.
+        </Note>
       </Section>
 
       <Section title="Các công cụ khác">

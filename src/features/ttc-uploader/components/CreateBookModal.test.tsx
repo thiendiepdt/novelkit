@@ -584,4 +584,55 @@ describe('CreateBookModal', () => {
     expect(field('author_original')).toBeNull();
     expect(screen.queryByLabelText('Link truyện gốc')).toBeNull();
   });
+
+  describe('through the proxy of the settings', () => {
+    const PROXY = 'http://user:s3cr3t@proxy.example:823';
+    const UNUSABLE = 'Proxy đang bật nhưng địa chỉ không dùng được: sửa hoặc tắt ở Cài đặt → TTC Uploader.';
+    const setProxy = (ttcProxy: { enabled: boolean; url: string }) =>
+      localStorage.setItem('nk_global_settings', JSON.stringify({ ttcProxy }));
+    const submitButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Đăng Truyện' });
+    const submitForm = () => fireEvent.submit(document.getElementById('createBookForm')!);
+
+    it('sends only the create form through the proxy, and shows only its host', async () => {
+      setProxy({ enabled: true, url: PROXY });
+      mockBackend();
+      renderModal();
+      await waitFor(() => expect(submitButton().disabled).toBe(false));
+      expect(screen.getByText('Gửi form tạo truyện qua proxy proxy.example')).toBeTruthy();
+      expect(document.body.textContent).not.toContain('s3cr3t');
+
+      submitForm();
+      await waitFor(() => expect(callsOf('ttc_create_story')).toHaveLength(1));
+      expect(callsOf('ttc_create_story')[0][1]).toMatchObject({ proxy: PROXY });
+      for (const [, args] of [...callsOf('ttc_fetch_html'), ...callsOf('ttc_upload_cover')]) {
+        expect(args).not.toHaveProperty('proxy');
+      }
+    });
+
+    it('sends nothing while the proxy is on without a usable address, and says why at the button', async () => {
+      setProxy({ enabled: true, url: '' });
+      mockBackend();
+      renderModal();
+      await screen.findByLabelText('Link truyện gốc');
+      await waitFor(() => expect(callsOf('ttc_fetch_html').length).toBeGreaterThan(0));
+      const button = submitButton();
+      expect(button.disabled).toBe(true);
+      expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(UNUSABLE);
+
+      submitForm();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(callsOf('ttc_create_story')).toHaveLength(0);
+    });
+
+    it('sends the create form directly by default, without a word about a proxy', async () => {
+      mockBackend();
+      renderModal();
+      await waitFor(() => expect(submitButton().disabled).toBe(false));
+      expect(screen.queryByText(/qua proxy/)).toBeNull();
+
+      submitForm();
+      await waitFor(() => expect(callsOf('ttc_create_story')).toHaveLength(1));
+      expect(callsOf('ttc_create_story')[0][1]).toMatchObject({ proxy: null });
+    });
+  });
 });
