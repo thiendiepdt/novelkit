@@ -23,10 +23,12 @@ export function SettingsItem({ label, description, children }: SettingsItemProps
 }
 
 // Common Inputs
-export function SettingsToggle({ checked, onChange }: { checked: boolean, onChange: (v: boolean) => void }) {
+export function SettingsToggle({ checked, onChange, label }: { checked: boolean, onChange: (v: boolean) => void, label?: string }) {
   return (
     <button
       type="button"
+      aria-label={label}
+      aria-pressed={checked}
       className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none ${checked ? 'bg-gold' : 'bg-bg-hover border border-border-main'}`}
       onClick={() => onChange(!checked)}
     >

@@ -12,6 +12,7 @@ import { useTtcBooks } from '@/features/ttc-uploader/hooks/useTtcBooks';
 import { Settings, X, RotateCcw } from 'lucide-react';
 import { MeoTruyenSettingsSection } from './components/MeoTruyenSettingsSection';
 import { BoardServerSettingsSection } from './components/BoardServerSettingsSection';
+import { TtcProxySettingsSection } from './components/TtcProxySettingsSection';
 import { AgySettingsSection } from './components/AgySettingsSection';
 
 interface SettingsPanelProps {
@@ -275,6 +276,11 @@ export function SettingsPanel({ onClose, initialBookId, initialBookTitle, initia
                     min={10} max={50} step={10}
                   />
                 </SettingsItem>
+
+                <TtcProxySettingsSection
+                  value={globalSettings.ttcProxy}
+                  onChange={(patch) => updateGlobalSettings('ttcProxy', patch)}
+                />
               </>
             )}
           </div>

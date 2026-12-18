@@ -69,6 +69,13 @@ export interface BoardServerSettings {
   apiKey: string;
 }
 
+/** The proxy of "Đăng truyện mới": only the create-story form goes through it. */
+export interface TtcProxySettings {
+  enabled: boolean;
+  /** `http(s)://user:password@host:port`; only stored on this machine. */
+  url: string;
+}
+
 export interface AppSettings {
   splitter: SplitterSettings;
   ttcUploader: TtcUploaderSettings;
@@ -78,6 +85,8 @@ export interface AppSettings {
   meoTruyen: MeoTruyenSettings;
   /** Global only. */
   boardServer: BoardServerSettings;
+  /** Global only. */
+  ttcProxy: TtcProxySettings;
 }
 
 export type PerBookSettings = Partial<{
@@ -118,4 +127,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   meoTruyen: { token: '' },
   boardServer: { apiKey: '' },
+  ttcProxy: { enabled: false, url: '' },
 };
