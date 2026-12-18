@@ -88,7 +88,8 @@ export const boardClient = {
       return await call<StoryView>('board_story_resync', { apiKey, storyId, from });
     } catch (e) {
       // An older server has no such endpoint: its "no such route" is not about the story. The server's router answers
-      // 404 not_found 'Không tìm thấy endpoint' (ttc-uploader worker/api/router.ts:35); the /endpoint/ match below relies on that wording.
+      // 404 not_found 'Không tìm thấy endpoint' (ttc-uploader worker/api/router.ts, the answer when no route matches); the /endpoint/
+      // match below relies on that wording.
       if (e instanceof BoardApiError && e.status === 404 && (e.code === 'bad_response' || (e.code === 'not_found' && /endpoint/i.test(e.message)))) {
         throw new BoardApiError(404, 'resync_unsupported', RESYNC_UNSUPPORTED);
       }

@@ -189,6 +189,8 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
   const why = busy ? stepId : usable ? undefined : serverId;
   const noChapters = story !== undefined && story.ttcLastChapter < 1;
   const noChaptersId = `${id}-none`;
+  /** Both can hold at once: a command runs, and nothing is on TTC. */
+  const whyNoResync = [why, noChapters ? noChaptersId : undefined].filter(Boolean).join(' ') || undefined;
   // A story that does not run holds the request until it runs again.
   const resyncWaits = story !== undefined && (story.status === 'paused' || story.status === 'error' || story.accountStatus === 'needs_login');
   const whyNotPublish = why ?? (publishBlock === null ? undefined : blockId);
@@ -202,13 +204,18 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
     else notify(text, error ? ': chưa xong' : '');
   };
 
-  /** One action of the user, up to its end. Nothing else can be pressed meanwhile. */
-  const run = async (action: () => Promise<unknown>, text = QUEUED) => {
-    setQuestion(null);
+  /**
+   * One action of the user, up to its end. Nothing else can be pressed meanwhile. The question it
+   * answers goes at once, or with `keepQuestion` only once the action succeeded: what was typed in it
+   * stays for another try.
+   */
+  const run = async (action: () => Promise<unknown>, text = QUEUED, keepQuestion = false) => {
+    if (!keepQuestion) setQuestion(null);
     setMessage(null);
     setWaiting(text);
     try {
       await action();
+      if (keepQuestion) setQuestion(null);
     } catch (e) {
       tell(describeBoardError(e), true);
     } finally {
@@ -251,6 +258,9 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
       await engine.saveSettings(book.id, pace);
       setPaceEdits({});
     });
+
+  /** The form of a repost stays, with the number typed, until the server took it. */
+  const resync = (from: number) => run(() => engine.requestResync(book.id, from), QUEUED, true);
 
   const undo = () => {
     engine.undoSettings(book.id);
@@ -389,7 +399,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
                 <button
                   type="button"
                   disabled={busy || noChapters}
-                  aria-describedby={why ?? (noChapters ? noChaptersId : undefined)}
+                  aria-describedby={whyNoResync}
                   onClick={() => {
                     setResyncText('');
                     setQuestion({ kind: 'resync' });
@@ -543,7 +553,7 @@ export function BoardBookControls({ book, account, uploadBusy }: BoardBookContro
               type="button"
               disabled={busy || !usable || resyncFrom === null}
               aria-describedby={why}
-              onClick={() => resyncFrom !== null && void run(() => engine.requestResync(book.id, resyncFrom))}
+              onClick={() => resyncFrom !== null && void resync(resyncFrom)}
               className={GOLD}
             >
               Đăng lại

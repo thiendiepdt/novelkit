@@ -650,6 +650,39 @@ describe('BoardBookControls: repost from a chapter', () => {
     expect(buttons()).toContain('Đăng lại từ chương…');
   });
 
+  it('keeps the form and the number typed when the server refuses, so it can be sent again', async () => {
+    const world = open({ story: story() });
+    world.requestResync.mockRejectedValueOnce(new BoardApiError(400, 'not_on_ttc', 'Chương 30 chưa lên TTC'));
+    await press('Đăng lại từ chương…');
+    fireEvent.change(input(), { target: { value: '30' } });
+    await press('Đăng lại');
+    expect(alerts()).toEqual(['Chương 30 chưa lên TTC']);
+    expect(input().value).toBe('30');
+    await press('Đăng lại');
+    expect(world.requestResync.mock.calls).toEqual([[7, 30], [7, 30]]);
+    expect(alerts()).toEqual([]);
+    expect(screen.queryByLabelText('Đăng lại từ chương')).toBeNull();
+  });
+
+  it('offers no repost with a key the server refuses, and a form left open cannot send', async () => {
+    const world = open({ story: story() });
+    await press('Đăng lại từ chương…');
+    fireEvent.change(input(), { target: { value: '30' } });
+    world.show({ keyRefused: true, error: 'Server không nhận API key này' });
+    expect(buttons()).not.toContain('Đăng lại từ chương…');
+    expect(button('Đăng lại').disabled).toBe(true);
+    expect(reason('Đăng lại')).toContain('Server không nhận API key này');
+  });
+
+  it('gives both reasons while a command runs and nothing is on TTC', () => {
+    open({ story: story({ ttcLastChapter: 0 }), snapshot: { activity: { bookId: 7, text: 'Đang đẩy chương 1/9' }, busyBooks: [7] } });
+    const ids = button('Đăng lại từ chương…').getAttribute('aria-describedby')!.split(' ');
+    expect(ids.map((id) => document.getElementById(id)?.textContent?.trim())).toEqual([
+      'Đang đẩy chương 1/9',
+      'Truyện chưa có chương nào trên TTC',
+    ]);
+  });
+
   it('shows a request that waits, and takes it back', async () => {
     const world = open({ story: story({ resyncFrom: 30 }) });
     expect(says('Sẽ đăng lại chương 30 → 180 ở lượt kế.')).toBe(true);
