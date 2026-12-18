@@ -45,14 +45,18 @@ pub struct TtcClient {
     user_agent: RwLock<String>,
 }
 
-/// Build the app's HTTP client.
+/// The settings every HTTP client of the app starts from.
 ///
 /// Obsolete multi-line ("folded") response headers are accepted: www.qimao.com sends
 /// header lines that start with a space, which hyper rejects by default with
 /// "invalid HTTP header parsed" while browsers and curl simply read on.
+pub fn http_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().http1_allow_obsolete_multiline_headers_in_responses(true)
+}
+
+/// Build the app's HTTP client.
 pub fn build_http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .http1_allow_obsolete_multiline_headers_in_responses(true)
+    http_client_builder()
         .build()
         // Same failure mode as `reqwest::Client::new()`: only the TLS backend can fail to initialize.
         .expect("failed to initialize the HTTP client")

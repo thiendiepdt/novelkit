@@ -2,6 +2,7 @@ use regex::Regex;
 use tauri::AppHandle;
 
 use super::client::{get_client, get_session, get_ttc_base, user_agent};
+use super::proxy::{client_through, describe_send_error, parse_proxy, refused_login, scrub, ParsedProxy};
 use super::types::{TtcBooksResponse, TtcCreateStoryResponse};
 
 // ─── Fetch Books Command ──────────────────────────────────
@@ -128,16 +129,16 @@ fn parse_create_story_response(status: u16, body: &str) -> Result<TtcCreateStory
     })
 }
 
-/// Submit TTC's "Đăng Truyện Mới" form (`POST /dang-truyen`, multipart, text fields only).
-/// The cover is uploaded afterwards with `ttc_upload_cover`, like the site's own flow.
-#[tauri::command]
-pub async fn ttc_create_story(
-    app: AppHandle,
+/// Send the create-story form with `client` and read TTC's answer. `proxy` is the one `client`
+/// goes through, if any: its failures are told as the proxy's, never quoting its address.
+async fn create_story_with(
+    client: &reqwest::Client,
+    base_url: &str,
+    session: &str,
+    user_agent: &str,
     fields: Vec<(String, String)>,
+    proxy: Option<&ParsedProxy>,
 ) -> Result<TtcCreateStoryResponse, String> {
-    let session = get_session(&app)?;
-
-    let base_url = get_ttc_base(&app).await?;
     let url = format!("{}/dang-truyen", base_url);
 
     let mut form = reqwest::multipart::Form::new();
@@ -145,26 +146,56 @@ pub async fn ttc_create_story(
         form = form.text(k, v);
     }
 
-    let client = get_client(&app);
     let resp = client
         .post(&url)
         .header("Cookie", format!("session={}", session))
-        .header("User-Agent", user_agent(&app))
+        .header("User-Agent", user_agent)
         .header("Accept", "application/json")
-        .header("Origin", &base_url)
+        .header("Origin", base_url)
         .header("Referer", &url)
         .multipart(form)
         .send()
         .await
-        .map_err(|e| format!("Không gửi được yêu cầu đăng truyện: {}", e))?;
+        .map_err(|e| match proxy {
+            Some(proxy) => describe_send_error(&e, proxy),
+            None => format!("Không gửi được yêu cầu đăng truyện: {}", e),
+        })?;
 
     let status = resp.status().as_u16();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| format!("Không đọc được phản hồi của TTC: {}", e))?;
+    if let (Some(proxy), 407) = (proxy, status) {
+        return Err(refused_login(proxy));
+    }
+    let body = resp.text().await.map_err(|e| {
+        let text = format!("Không đọc được phản hồi của TTC: {}", e);
+        proxy.map_or_else(|| text.clone(), |proxy| scrub(&text, proxy))
+    })?;
 
     parse_create_story_response(status, &body)
+}
+
+/// Submit TTC's "Đăng Truyện Mới" form (`POST /dang-truyen`, multipart, text fields only).
+/// The cover is uploaded afterwards with `ttc_upload_cover`, like the site's own flow.
+///
+/// `proxy` (blank or absent: direct) is used for this one request only: TTC limits the stories
+/// created from one IP, and nothing else of the flow needs another IP.
+#[tauri::command]
+pub async fn ttc_create_story(
+    app: AppHandle,
+    fields: Vec<(String, String)>,
+    proxy: Option<String>,
+) -> Result<TtcCreateStoryResponse, String> {
+    let session = get_session(&app)?;
+    let proxy = match proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(address) => Some(parse_proxy(address)?),
+        None => None,
+    };
+
+    let base_url = get_ttc_base(&app).await?;
+    let client = match &proxy {
+        Some(proxy) => client_through(proxy)?,
+        None => get_client(&app),
+    };
+    create_story_with(&client, &base_url, &session, &user_agent(&app), fields, proxy.as_ref()).await
 }
 
 // ─── Delete Story Command ─────────────────────────────────
@@ -330,6 +361,147 @@ mod create_story_tests {
         let err = parse_create_story_response(200, "<!DOCTYPE html><html>login</html>").unwrap_err();
         assert!(err.contains("HTTP 200"));
         assert!(err.contains("đăng nhập"));
+    }
+
+    use super::super::client::http_client_builder;
+    use std::time::{Duration, Instant};
+
+    const CREATED: &str = r#"{"success":true,"redirectUrl":"/upload-anh-bia/5"}"#;
+    const REFUSED_LOGIN: &str =
+        "Proxy 127.0.0.1 từ chối đăng nhập (sai tên hoặc mật khẩu proxy). Kiểm tra proxy hoặc tắt nó ở Cài đặt → TTC Uploader.";
+
+    fn ok_json(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+    }
+
+    fn fields() -> Vec<(String, String)> {
+        vec![("_csrf".into(), "tok".into()), ("title".into(), "Truyện thử".into())]
+    }
+
+    /// A server on 127.0.0.1 (a proxy, or TTC itself) that answers one request with `reply` and
+    /// hands back the request it got; "" when nothing connected within 10 s.
+    fn one_shot_server(reply: String) -> (u16, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let handle = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut conn = loop {
+                match listener.accept() {
+                    Ok((conn, _)) => break conn,
+                    Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+                    Err(_) => return String::new(),
+                }
+            };
+            conn.set_nonblocking(false).unwrap();
+            conn.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            while let Ok(n) = conn.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+            }
+            conn.write_all(reply.as_bytes()).unwrap();
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        (port, handle)
+    }
+
+    /// Value of the first header `name` of a raw request, any case.
+    fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+        request.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
+    #[test]
+    fn the_create_form_goes_through_the_proxy_with_its_login() {
+        let (port, proxy_side) = one_shot_server(ok_json(CREATED));
+        let proxy = parse_proxy(&format!("http://user:p%40ss@127.0.0.1:{port}")).unwrap();
+        let client = client_through(&proxy).unwrap();
+        let created = tauri::async_runtime::block_on(create_story_with(
+            &client,
+            "http://ttc.invalid",
+            "sess",
+            "UA",
+            fields(),
+            Some(&proxy),
+        ))
+        .unwrap();
+        let request = proxy_side.join().unwrap();
+        assert!(request.starts_with("POST http://ttc.invalid/dang-truyen "), "{request}");
+        // base64("user:p@ss"): the percent-encoded password is sent decoded.
+        assert_eq!(header(&request, "proxy-authorization"), Some("Basic dXNlcjpwQHNz"));
+        assert_eq!(header(&request, "cookie"), Some("session=sess"));
+        assert_eq!(created.redirect_url.as_deref(), Some("/upload-anh-bia/5"));
+    }
+
+    #[test]
+    fn a_proxy_that_refuses_the_login_says_so() {
+        let (port, proxy_side) = one_shot_server(
+            "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .to_string(),
+        );
+        let proxy = parse_proxy(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();
+        let client = client_through(&proxy).unwrap();
+        let error = tauri::async_runtime::block_on(create_story_with(
+            &client,
+            "http://ttc.invalid",
+            "sess",
+            "UA",
+            fields(),
+            Some(&proxy),
+        ))
+        .unwrap_err();
+        proxy_side.join().unwrap();
+        assert_eq!(error, REFUSED_LOGIN);
+    }
+
+    #[test]
+    fn an_unreachable_proxy_names_its_host_and_hides_the_login() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let proxy = parse_proxy(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();
+        let client = client_through(&proxy).unwrap();
+        let error = tauri::async_runtime::block_on(create_story_with(
+            &client,
+            "http://ttc.invalid",
+            "sess",
+            "UA",
+            fields(),
+            Some(&proxy),
+        ))
+        .unwrap_err();
+        assert!(error.starts_with("Không gửi được form tạo truyện qua proxy 127.0.0.1: "), "{error}");
+        assert!(error.ends_with(". Kiểm tra proxy hoặc tắt nó ở Cài đặt → TTC Uploader."), "{error}");
+        assert!(!error.contains("user") && !error.contains("pass"), "{error}");
+    }
+
+    #[test]
+    fn without_a_proxy_nothing_changes() {
+        let (port, ttc_side) = one_shot_server(ok_json(CREATED));
+        let client = http_client_builder().build().unwrap();
+        let created = tauri::async_runtime::block_on(create_story_with(
+            &client,
+            &format!("http://127.0.0.1:{port}"),
+            "sess",
+            "UA",
+            fields(),
+            None,
+        ))
+        .unwrap();
+        let request = ttc_side.join().unwrap();
+        assert!(request.starts_with("POST /dang-truyen "), "{request}");
+        assert_eq!(header(&request, "proxy-authorization"), None);
+        assert_eq!(header(&request, "cookie"), Some("session=sess"));
+        assert_eq!(created.redirect_url.as_deref(), Some("/upload-anh-bia/5"));
     }
 }
 

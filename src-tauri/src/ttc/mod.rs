@@ -4,6 +4,7 @@ pub mod chapters;
 pub mod client;
 pub mod download;
 pub mod image;
+pub mod proxy;
 pub mod revenue;
 pub mod session;
 pub mod types;
