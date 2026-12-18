@@ -3,6 +3,8 @@
 //! The address carries the proxy's login, so it never leaves this module whole: errors name the
 //! host only, and every text that may quote it is scrubbed.
 
+use std::time::Duration;
+
 use super::client::http_client_builder;
 
 /// Said of an address that cannot be used; never quotes it.
@@ -16,10 +18,16 @@ pub struct ParsedProxy {
 }
 
 /// `http://` or `https://`, a host, optional port and login; surrounding spaces are ignored.
+/// Nothing after the port: a password typed raw with `/`, `?` or `#` would otherwise turn the
+/// user name into the host (and show it).
 pub fn parse_proxy(input: &str) -> Result<ParsedProxy, String> {
     let bad = || PROXY_BAD.to_string();
     let url = reqwest::Url::parse(input.trim()).map_err(|_| bad())?;
-    if !matches!(url.scheme(), "http" | "https") {
+    if !matches!(url.scheme(), "http" | "https")
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err(bad());
     }
     let host = url
@@ -55,8 +63,22 @@ pub fn scrub(text: &str, proxy: &ParsedProxy) -> String {
     })
 }
 
+/// Time to reach the proxy, and for the whole create request through it: a proxy that takes
+/// the connection and stalls must not leave the create form waiting for ever.
+const PROXY_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const PROXY_TIMEOUT: Duration = Duration::from_secs(90);
+
 /// A client that sends everything through `proxy`, with its login as basic auth (decoded).
 pub fn client_through(proxy: &ParsedProxy) -> Result<reqwest::Client, String> {
+    client_through_with(proxy, PROXY_CONNECT_TIMEOUT, PROXY_TIMEOUT)
+}
+
+/// `client_through` with its own time limits.
+pub fn client_through_with(
+    proxy: &ParsedProxy,
+    connect: Duration,
+    total: Duration,
+) -> Result<reqwest::Client, String> {
     let mut bare = proxy.url.clone();
     // Cannot fail on an http(s) URL with a host.
     let _ = bare.set_username("");
@@ -67,12 +89,17 @@ pub fn client_through(proxy: &ParsedProxy) -> Result<reqwest::Client, String> {
     if !user.is_empty() || password.is_some() {
         target = target.basic_auth(&user, password.as_deref().unwrap_or(""));
     }
-    http_client_builder().proxy(target).build().map_err(|e| {
-        scrub(
-            &format!("Không tạo được kết nối qua proxy {}: {}", proxy.host, e),
-            proxy,
-        )
-    })
+    http_client_builder()
+        .proxy(target)
+        .connect_timeout(connect)
+        .timeout(total)
+        .build()
+        .map_err(|e| {
+            scrub(
+                &format!("Không tạo được kết nối qua proxy {}: {}", proxy.host, e),
+                proxy,
+            )
+        })
 }
 
 /// Said when the proxy refuses its login (HTTP 407).
@@ -120,6 +147,14 @@ mod tests {
     }
 
     #[test]
+    fn takes_a_trailing_slash() {
+        assert_eq!(
+            parse_proxy("http://u:p@proxy.example:823/").unwrap().host,
+            "proxy.example"
+        );
+    }
+
+    #[test]
     fn trims_a_pasted_address() {
         let proxy = parse_proxy("  https://proxy.example:823\n").unwrap();
         assert_eq!(proxy.host, "proxy.example");
@@ -133,6 +168,11 @@ mod tests {
             "socks5://u:p@h:1",
             "ftp://h",
             "http://",
+            // A password typed raw with "/" after digits: the user would become the host.
+            "http://user:12345/abc@proxy.example:823",
+            "http://proxy.example:823/path",
+            "http://proxy.example:823?x=1",
+            "http://proxy.example:823#f",
         ] {
             let error = parse_proxy(input)
                 .err()

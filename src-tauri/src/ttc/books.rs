@@ -170,7 +170,15 @@ async fn create_story_with(
         proxy.map_or_else(|| text.clone(), |proxy| scrub(&text, proxy))
     })?;
 
-    parse_create_story_response(status, &body)
+    parse_create_story_response(status, &body).map_err(|text| match proxy {
+        // Not JSON through a proxy: a challenge page for its IP, or TTC not taking the session
+        // from another IP, as likely as an expired login.
+        Some(proxy) => format!(
+            "TTC trả về dữ liệu không mong đợi khi gửi qua proxy {} (HTTP {}): có thể TTC chặn IP của proxy hoặc không nhận phiên đăng nhập từ IP khác. Thử tắt proxy ở Cài đặt → TTC Uploader; vẫn lỗi thì đăng nhập lại.",
+            proxy.host, status
+        ),
+        None => text,
+    })
 }
 
 /// Submit TTC's "Đăng Truyện Mới" form (`POST /dang-truyen`, multipart, text fields only).
@@ -364,6 +372,7 @@ mod create_story_tests {
     }
 
     use super::super::client::http_client_builder;
+    use super::super::proxy::client_through_with;
     use std::time::{Duration, Instant};
 
     const CREATED: &str = r#"{"success":true,"redirectUrl":"/upload-anh-bia/5"}"#;
@@ -487,6 +496,57 @@ mod create_story_tests {
         let request = proxy_side.join().unwrap();
         assert!(request.starts_with("CONNECT ttc.invalid:443 "), "{request}");
         assert_eq!(error, REFUSED_LOGIN);
+    }
+
+    #[test]
+    fn a_stalled_proxy_ends_in_an_error_instead_of_waiting_forever() {
+        use std::time::Duration;
+        // Takes the connection and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let holder = std::thread::spawn(move || {
+            let conn = listener.accept().ok();
+            std::thread::sleep(Duration::from_secs(4));
+            drop(conn);
+        });
+        let proxy = parse_proxy(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();
+        let client = client_through_with(&proxy, Duration::from_secs(1), Duration::from_secs(1)).unwrap();
+        let outcome = tauri::async_runtime::block_on(async {
+            // Made inside the runtime: a tokio timer needs one.
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                create_story_with(&client, "http://ttc.invalid", "sess", "UA", fields(), Some(&proxy)),
+            )
+            .await
+        });
+        holder.join().unwrap();
+        let error = outcome.expect("the request still waits after 3 s").unwrap_err();
+        assert!(error.starts_with("Không gửi được form tạo truyện qua proxy 127.0.0.1: "), "{error}");
+    }
+
+    #[test]
+    fn an_unexpected_answer_through_the_proxy_points_at_the_proxy() {
+        // A challenge page, or a login page because TTC ties the session to its IP.
+        let html = "<!DOCTYPE html><html>login</html>";
+        let (port, proxy_side) = one_shot_server(format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html.len(),
+            html
+        ));
+        let proxy = parse_proxy(&format!("http://user:pass@127.0.0.1:{port}")).unwrap();
+        let client = client_through(&proxy).unwrap();
+        let error = tauri::async_runtime::block_on(create_story_with(
+            &client,
+            "http://ttc.invalid",
+            "sess",
+            "UA",
+            fields(),
+            Some(&proxy),
+        ))
+        .unwrap_err();
+        proxy_side.join().unwrap();
+        assert!(error.contains("qua proxy 127.0.0.1 (HTTP 200)"), "{error}");
+        assert!(error.contains("tắt proxy"), "{error}");
     }
 
     #[test]

@@ -9,11 +9,16 @@ export const PROXY_UNUSABLE = 'Proxy đang bật nhưng địa chỉ không dùn
 /** What the create-story form does with the proxy of the settings. */
 export type CreateStoryProxy = { kind: 'off' } | { kind: 'on'; url: string; host: string } | { kind: 'bad' };
 
-/** The host of an `http://` or `https://` proxy address (what may be shown of it); null if unusable. */
+/**
+ * The host of an `http://` or `https://` proxy address (what may be shown of it); null if unusable.
+ * Nothing may follow the port: a password typed raw with `/`, `?` or `#` would otherwise turn the
+ * user name into the host, and show it.
+ */
 export function proxyHost(url: string): string | null {
   try {
     const parsed = new URL(url.trim());
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') return null;
     return parsed.hostname || null;
   } catch {
     return null;

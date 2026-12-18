@@ -14,9 +14,22 @@ describe('createStoryProxy', () => {
       host: 'proxy.example',
     });
     expect(createStoryProxy({ enabled: true, url: 'https://proxy.example' })).toMatchObject({ kind: 'on', host: 'proxy.example' });
+    expect(createStoryProxy({ enabled: true, url: 'http://u:p@proxy.example:823/' })).toMatchObject({ kind: 'on', host: 'proxy.example' });
   });
 
-  it.each(['', '   ', 'proxy.example:823', 'socks5://h:1', 'ftp://h', 'http://'])('is unusable when on with %j', (url) => {
+  it.each([
+    '',
+    '   ',
+    'proxy.example:823',
+    'socks5://h:1',
+    'ftp://h',
+    'http://',
+    // A password typed raw with "/" after digits: the user would become the host, shown in the modal.
+    'http://user:12345/abc@proxy.example:823',
+    'http://proxy.example:823/path',
+    'http://proxy.example:823?x=1',
+    'http://proxy.example:823#f',
+  ])('is unusable when on with %j', (url) => {
     expect(createStoryProxy({ enabled: true, url })).toEqual({ kind: 'bad' });
   });
 });
