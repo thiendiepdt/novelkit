@@ -115,9 +115,9 @@ describe('useAbandonCheck', () => {
     expect(result.current.jobIds).toEqual({ 1: 'job-1', 4: 'job-4' });
   });
 
-  it('says so when every chapter of the folder is left out as too short', async () => {
+  it.each([0, 5])('says so when every chapter of the folder is left out as too short (skipChapters %i)', async (skipChapters) => {
     localStorage.setItem('nk_book_settings', JSON.stringify({
-      1: { ttcUploader: { folderPath: '/books/1', enableSplit: false, skipShortChapters: true } },
+      1: { ttcUploader: { folderPath: '/books/1', enableSplit: false, skipShortChapters: true, skipChapters } },
     }));
     const { result } = renderHook(() => useAbandonCheck(), { wrapper });
     await act(() => result.current.runCheck());

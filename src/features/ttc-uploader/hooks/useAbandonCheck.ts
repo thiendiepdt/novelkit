@@ -110,9 +110,10 @@ export function useAbandonCheck(account?: string | null) {
       first = await parser.firstChapter(files, parseOptions);
       if (!first) {
         const skip = settings.ttcUploader.skipChapters;
+        const startsLater = skip > 0 && (await parser.allChapters(files, parseOptions)).length > 0;
         return {
           kind: 'invalid',
-          reason: skip > 0
+          reason: startsLater
             ? `Folder bắt đầu từ chương ${skip + 1} (bỏ qua ${skip} chương)`
             : await noChapterReason(parser, files, parseOptions, 'Không tách được chương 1 từ folder'),
         };
