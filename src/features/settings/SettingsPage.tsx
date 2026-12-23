@@ -9,6 +9,7 @@ import type { AiEngine, AiProvider, AiProviderSettings } from './types';
 import { Select, Tooltip } from '@/shared/components';
 import { useActiveTtcAccount } from '@/features/ttc-uploader/hooks/useActiveTtcAccount';
 import { useTtcBooks } from '@/features/ttc-uploader/hooks/useTtcBooks';
+import { SKIP_SHORT_CHAPTERS_HINT } from '@/features/ttc-uploader/constants';
 import { Settings, X, RotateCcw } from 'lucide-react';
 import { MeoTruyenSettingsSection } from './components/MeoTruyenSettingsSection';
 import { BoardServerSettingsSection } from './components/BoardServerSettingsSection';
@@ -252,6 +253,20 @@ export function SettingsPanel({ onClose, initialBookId, initialBookTitle, initia
                 min={0} step={1}
               />
             </SettingsItem>
+
+            {/* Never global: turned on for every book, it would renumber those whose short chapters are already on TTC. */}
+            {!isGlobal && (
+              <SettingsItem
+                label={<span>Bỏ chương dưới 500 chữ {renderOverrideIndicator('ttcUploader', 'skipShortChapters')}</span>}
+                description={SKIP_SHORT_CHAPTERS_HINT}
+              >
+                <SettingsToggle
+                  label="Bỏ chương dưới 500 chữ"
+                  checked={getValue('ttcUploader', 'skipShortChapters')}
+                  onChange={v => setValue('ttcUploader', 'skipShortChapters', v)}
+                />
+              </SettingsItem>
+            )}
             
             {isGlobal && (
               <>

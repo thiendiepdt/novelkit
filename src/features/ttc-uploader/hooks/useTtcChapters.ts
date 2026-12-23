@@ -5,7 +5,7 @@ import { useSettings } from '@/features/settings/hooks/useSettings';
 import type { LocalSortMode, UnlockTimer } from '@/features/settings/types';
 import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
 import type { ChapterFile } from '@/features/chapter-splitter/utils/splitter';
-import { parseLocalChapters, applyChapterPrices } from '../utils/localChapters';
+import { parseLocalFolder, applyChapterPrices } from '../utils/localChapters';
 import { DEFAULT_CHAPTERS_LIMIT } from '../constants';
 import { fetchAllChapters } from '../utils/ttcLists';
 import type {
@@ -17,6 +17,7 @@ import type {
   UploadOptions,
   SyncMode,
   DownloadedChapter,
+  SkippedChapter,
 } from '../types';
 
 const INITIAL_PROGRESS: UploadProgress = {
@@ -55,6 +56,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
   // Local chapters (from folder)
   const [chapters, setChapters] = useState<ParsedChapter[]>([]);
   const [loadingChapters, setLoadingChapters] = useState(false);
+  const [skippedChapters, setSkippedChapters] = useState<SkippedChapter[]>([]);
   const [folderFiles, setFolderFiles] = useState<ChapterFile[]>([]);
   const [reloadCounter, setReloadCounter] = useState(0);
 
@@ -75,6 +77,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
   const setChapterPrice = useCallback((v: number) => updateSettings('ttcUploader', { chapterPrice: v }), [updateSettings]);
   const setUnlockTimer = useCallback((v: UnlockTimer) => updateSettings('ttcUploader', { unlockTimer: v }), [updateSettings]);
   const setSkipChapters = useCallback((v: number) => updateSettings('ttcUploader', { skipChapters: v }), [updateSettings]);
+  const setSkipShortChapters = useCallback((v: boolean) => updateSettings('ttcUploader', { skipShortChapters: v }), [updateSettings]);
 
   // Upload settings & progress
   const [syncMode, setSyncMode] = useState<SyncMode>('all');
@@ -199,6 +202,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
   useEffect(() => {
     if (folderFiles.length === 0) {
       setChapters([]);
+      setSkippedChapters([]);
       setProcessingChapters(false);
       return;
     }
@@ -207,11 +211,12 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
     clearTimeout(debounceTimerRef.current);
     
     debounceTimerRef.current = setTimeout(() => {
-      const parsedChapters = parseLocalChapters(folderFiles, {
+      const { chapters: parsedChapters, skipped } = parseLocalFolder(folderFiles, {
         enableSplit, maxWords, minWords, roundUp, splitFromChapter, localSortMode, fileFirstLineTitle, skipChapters, skipShortChapters,
       });
 
       setChapters(parsedChapters);
+      setSkippedChapters(skipped);
       setProcessingChapters(false);
       if (parsedChapters.length > 0) {
         setFromIndex(1 + (skipChapters || 0));
@@ -304,6 +309,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
   // Reset state when book changes
   const resetState = useCallback(() => {
     setChapters([]);
+    setSkippedChapters([]);
     setFolderFiles([]);
     setRemoteChapters([]);
     setAllRemoteChapters([]);
@@ -327,6 +333,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
     // Local chapters
     folderPath,
     chapters,
+    skippedChapters,
     loadingChapters: loadingChapters || processingChapters,
     handlePickFolder,
     handleReloadFolder,
@@ -347,6 +354,8 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
     setRoundUp,
     skipChapters,
     setSkipChapters,
+    skipShortChapters,
+    setSkipShortChapters,
     // Upload
     syncMode,
     setSyncMode,

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { UploadQueueContext } from '@/shared/context/UploadQueueContext';
@@ -85,5 +85,53 @@ describe('useTtcChapters post-upload refetch', () => {
     rerender();
     await new Promise(r => setTimeout(r, 50));
     expect(fetchCalls()).toHaveLength(0);
+  });
+});
+
+describe('useTtcChapters short chapters', () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <SettingsProvider>
+      <UploadQueueContext.Provider
+        value={{ jobs: [], addJob: vi.fn(), removeJob: vi.fn(), cancelJob: vi.fn(), clearDone: vi.fn(), getJobForBook: () => undefined }}
+      >
+        {children}
+      </UploadQueueContext.Provider>
+    </SettingsProvider>
+  );
+
+  let files: { name: string; text: string }[];
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('nk_book_settings', JSON.stringify({ [BOOK.id]: { ttcUploader: { folderPath: 'D:/truyen' } } }));
+    files = [{ name: '1.txt', text: 'Chương 1: Lời tác giả\nMai đăng tiếp.' }];
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === 'ttc_read_folder_files') return files;
+      throw new Error(`unexpected invoke ${cmd}`);
+    });
+  });
+
+  it('keeps the left-out chapters, even when none is posted, until the switch or the folder says otherwise', async () => {
+    const { result } = renderHook(() => useTtcChapters(BOOK), { wrapper });
+    await waitFor(() => expect(result.current.chapters).toHaveLength(1));
+    expect(result.current.skippedChapters).toEqual([]);
+
+    act(() => result.current.setSkipShortChapters(true));
+    await waitFor(() => expect(result.current.skippedChapters).toHaveLength(1));
+    expect(result.current.skipShortChapters).toBe(true);
+    expect(result.current.chapters).toEqual([]);
+
+    files = [];
+    await act(() => result.current.handleReloadFolder());
+    expect(result.current.skippedChapters).toEqual([]);
+  });
+
+  it('forgets the left-out chapters on reset', async () => {
+    localStorage.setItem('nk_book_settings', JSON.stringify({ [BOOK.id]: { ttcUploader: { folderPath: 'D:/truyen', skipShortChapters: true } } }));
+    const { result } = renderHook(() => useTtcChapters(BOOK), { wrapper });
+    await waitFor(() => expect(result.current.skippedChapters).toHaveLength(1));
+    act(() => result.current.resetState());
+    expect(result.current.skippedChapters).toEqual([]);
   });
 });

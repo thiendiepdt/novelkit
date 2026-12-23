@@ -232,6 +232,8 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
             vipMinWords={chapters.vipMinWords}
             vipFromChapter={chapters.vipFromChapter}
             skipChapters={chapters.skipChapters}
+            skipShortChapters={chapters.skipShortChapters}
+            skippedCount={chapters.skippedChapters.length}
             onEnableSplitChange={chapters.setEnableSplit}
             onSplitFromChapterChange={chapters.setSplitFromChapter}
             onMaxWordsChange={chapters.setMaxWords}
@@ -244,6 +246,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
             onVipMinWordsChange={chapters.setVipMinWords}
             onVipFromChapterChange={chapters.setVipFromChapter}
             onSkipChaptersChange={chapters.setSkipChapters}
+            onSkipShortChaptersChange={chapters.setSkipShortChapters}
             onUpload={chapters.handleUpload}
             onCancelUpload={chapters.handleCancelUpload}
             onRemoveJob={chapters.handleRemoveJob}

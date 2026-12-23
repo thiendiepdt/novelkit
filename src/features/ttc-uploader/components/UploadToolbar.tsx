@@ -1,5 +1,6 @@
 import type { SyncMode, UploadProgress, ParsedChapter } from '../types';
 import { SYNC_MODE_LABELS } from '../types';
+import { SKIP_SHORT_CHAPTERS_HINT } from '../constants';
 import type { LocalSortMode, UnlockTimer } from '@/features/settings/types';
 import Select from '@/shared/components/Select';
 import { Tooltip } from '@/shared/components';
@@ -128,6 +129,9 @@ interface UploadToolbarProps {
   vipMinWords: number;
   vipFromChapter: number;
   skipChapters: number;
+  skipShortChapters: boolean;
+  /** Chapters of the folder left out for being too short. */
+  skippedCount: number;
   onPickFolder: () => void;
   onReloadFolder: () => void;
   onSyncModeChange: (mode: SyncMode) => void;
@@ -146,6 +150,7 @@ interface UploadToolbarProps {
   onVipMinWordsChange: (value: number) => void;
   onVipFromChapterChange: (value: number) => void;
   onSkipChaptersChange: (value: number) => void;
+  onSkipShortChaptersChange: (value: boolean) => void;
   onUpload: () => void;
   onCancelUpload: () => void;
   onRemoveJob: () => void;
@@ -181,6 +186,8 @@ export function UploadToolbar({
   vipMinWords,
   vipFromChapter,
   skipChapters,
+  skipShortChapters,
+  skippedCount,
   onPickFolder,
   onReloadFolder,
   onSyncModeChange,
@@ -199,6 +206,7 @@ export function UploadToolbar({
   onVipMinWordsChange,
   onVipFromChapterChange,
   onSkipChaptersChange,
+  onSkipShortChaptersChange,
   onUpload,
   onCancelUpload,
   onRemoveJob,
@@ -224,6 +232,7 @@ export function UploadToolbar({
     localSortMode === 'file' ? `Thứ tự file${fileFirstLineTitle ? ', dòng đầu = tên chương' : ''}` : 'Sắp theo tên chương',
     skipChapters > 0 ? `bỏ qua ${skipChapters} chương` : null,
     enableSplit ? `chia ${minWords}–${maxWords} chữ` : 'không tự chia',
+    skipShortChapters ? 'bỏ chương < 500 chữ' : null,
     // The server keeps its own pace with TTC.
     server ? null : `delay ${delayMs}ms`,
     chapterPrice > 0
@@ -280,8 +289,10 @@ export function UploadToolbar({
           )}
           {loadingChapters ? (
             <span className="text-[10px] text-text-dim">Đang đọc file...</span>
-          ) : chapters.length > 0 ? (
-            <span className="text-[10px] text-gold font-medium">({chapters.length} chương)</span>
+          ) : chapters.length > 0 || skippedCount > 0 ? (
+            <span className="text-[10px] text-gold font-medium">
+              {`(${chapters.length} chương${skippedCount > 0 ? `, bỏ ${skippedCount} chương ngắn` : ''})`}
+            </span>
           ) : folderPath ? (
             <span className="text-[10px] text-crimson">(0 chương — không thấy tiêu đề "Chương X", thử bật "Dòng đầu = tên chương")</span>
           ) : null}
@@ -398,6 +409,21 @@ export function UploadToolbar({
                 </>
               )}
             </div>
+
+            <div className="h-5 w-px bg-border-main"></div>
+
+            {/* Leave out chapters TTC refuses for being short, split or not */}
+            <Tooltip content={SKIP_SHORT_CHAPTERS_HINT} side="bottom">
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={skipShortChapters}
+                  onChange={(e) => onSkipShortChaptersChange(e.target.checked)}
+                  className="rounded border-border-main text-gold focus:ring-gold bg-bg-hover"
+                />
+                <span className="text-[11px] text-text-dim">Bỏ chương dưới 500 chữ</span>
+              </label>
+            </Tooltip>
           </>
         )}
         {canCollapse && !collapsed && chapters.length > 0 && collapseToggle}

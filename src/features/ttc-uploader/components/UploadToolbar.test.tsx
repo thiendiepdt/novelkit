@@ -30,6 +30,9 @@ function renderToolbar(patch: Partial<Props> = {}) {
     vipMinWords: 1450,
     vipFromChapter: 51,
     skipChapters: 0,
+    skipShortChapters: false,
+    onSkipShortChaptersChange: vi.fn(),
+    skippedCount: 0,
     onPickFolder: vi.fn(),
     onReloadFolder: vi.fn(),
     onSyncModeChange: vi.fn(),
@@ -109,6 +112,23 @@ describe('UploadToolbar', () => {
     );
   });
 
+  it.each([true, false])('ticks Bỏ chương dưới 500 chữ, with splitting %s', (enableSplit) => {
+    const props = renderToolbar({ enableSplit });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Bỏ chương dưới 500 chữ' }));
+    expect(props.onSkipShortChaptersChange).toHaveBeenCalledWith(true);
+  });
+
+  it('counts the chapters left out', () => {
+    renderToolbar({ skippedCount: 3 });
+    expect(screen.getByText('(1 chương, bỏ 3 chương ngắn)')).toBeTruthy();
+  });
+
+  it('counts left-out chapters when none is left', () => {
+    renderToolbar({ chapters: [], skippedCount: 2 });
+    expect(screen.getByText('(0 chương, bỏ 2 chương ngắn)')).toBeTruthy();
+    expect(screen.queryByText(/không thấy tiêu đề/)).toBeNull();
+  });
+
   it('cannot leave the server while the story is locked', async () => {
     renderToolbar({ uploadMode: 'server', uploadModeLock: 'đang ở trên server' });
     const disabled = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name }).disabled;
@@ -143,6 +163,11 @@ describe('UploadToolbar on a laptop screen', () => {
     expect(screen.getAllByRole('button', { name: 'Tùy chọn' })).toHaveLength(1);
     // Short names: everything shares the line.
     expect(screen.getByRole('button', { name: 'Qua server' })).toBeTruthy();
+  });
+
+  it('shows the switch in the collapsed summary', () => {
+    renderToolbar({ skipShortChapters: true });
+    expect(screen.getByTitle(/chia 1000–1700 chữ/).textContent).toContain('chia 1000–1700 chữ · bỏ chương < 500 chữ');
   });
 
   it('shows all of them when a story on the server has no chapter here', () => {

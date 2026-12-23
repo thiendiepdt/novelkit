@@ -23,7 +23,7 @@ vi.mock('./hooks/useTtcBooks', () => ({ useTtcBooks: () => ({ allBooks: [BOOK], 
 let tab = 'all';
 vi.mock('./hooks/useBookTabs', () => ({ useBookTabs: () => ({ visible: [BOOK], tab }) }));
 vi.mock('./hooks/useTtcChapters', () => ({
-  useTtcChapters: () => ({ resetState: () => {}, fetchRemoteChapters: () => {}, chapters: [], remoteChapters: [], allRemoteChapters: [], fetchAllRemoteChapters: () => {} }),
+  useTtcChapters: () => ({ resetState: () => {}, fetchRemoteChapters: () => {}, chapters: [], skippedChapters: [], remoteChapters: [], allRemoteChapters: [], fetchAllRemoteChapters: () => {} }),
 }));
 
 /** Only what this page decides is looked at: the mode of the story, its lock, and the controls. */

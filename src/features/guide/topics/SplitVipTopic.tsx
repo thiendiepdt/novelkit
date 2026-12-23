@@ -60,6 +60,14 @@ export function SplitVipTopic() {
         </Note>
       </Section>
 
+      <Section title="Chương dưới 500 chữ">
+        <p>
+          TTC không nhận chương dưới 500 chữ. Tick <Ui>Bỏ chương dưới 500 chữ</Ui> thì app không đăng những chương nguyên ngắn hơn thế (thường
+          là lời tác giả), các chương sau lùi lên một số. Phần cuối của một chương bị chia mà dưới 500 chữ thì được gộp vào phần trước, không bị
+          bỏ. Muốn xem các chương bị bỏ, mở tab <Ui>So sánh & Upload</Ui> rồi bấm <Ui>Hiện chương đã bỏ</Ui>.
+        </p>
+      </Section>
+
       <Section title="Đặt giá VIP">
         <p>
           Điền giá (tính bằng hoa) vào ô <Ui>VIP:</Ui>. Để 0 là miễn phí hết. TTC không nhận VIP cho những chương đầu và chương quá ngắn, nên app có
