@@ -113,9 +113,12 @@ describe('sharedFromApp and bookSections', () => {
 describe('skipShortChapters', () => {
   /** A story of an app or server that did not know the switch. */
   const old = (): StoryView => {
-    const { partsSkipped: _count, settings, ...rest } = story();
-    const { skipShortChapters: _switch, ...older } = settings;
-    return { ...rest, settings: older } as StoryView;
+    const full = story();
+    const older: Partial<StoryView> = { ...full };
+    const settings: Partial<StorySettings> = { ...full.settings };
+    delete older.partsSkipped;
+    delete settings.skipShortChapters;
+    return { ...older, settings } as StoryView;
   };
 
   it('is a setting shared with the server that decides how chapters are cut', () => {
