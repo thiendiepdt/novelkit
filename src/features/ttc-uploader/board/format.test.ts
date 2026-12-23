@@ -130,6 +130,8 @@ describe('describeStory', () => {
     ['once a day, for its hours', at(10, 40, { postWindows: '19:00-22:00' }), 'Còn 30 chương gốc · khoảng 30 ngày nữa là hết · lượt kế: 20:15 12/12'],
     ['more turns than are looked at', at(0, 2000, { postWindows: '07:00-10:00,19:00-22:00' }), 'Còn 2000 chương gốc · khoảng 1019 ngày nữa là hết · lượt kế: 20:15 12/12'],
     ['pushed to its next hours', at(9, 10, {}, { crowded: true }), 'Còn 1 chương gốc · khoảng 12 giờ nữa là hết · lượt kế: 20:15 12/12 · khung giờ này không đủ chỗ, chờ khung sau'],
+    ['chapters left out as too short take no turn', at(10, 40, {}, { partsSkipped: 8 }), 'Còn 30 chương gốc · khoảng 12 ngày nữa là hết · lượt kế: 20:15 12/12'],
+    ['one chapter left of a story with many left out', at(39, 40, {}, { partsSkipped: 39 }), 'Còn 1 chương gốc · khoảng 12 giờ nữa là hết · lượt kế: 20:15 12/12'],
     ['in the first batch', at(20, 300, { initialBatch: 100 }), 'Đang đăng đợt đầu 100 chương gốc'],
     ['a first batch larger than the story', at(5, 30, { initialBatch: 100 }), 'Đang đăng đợt đầu 30 chương gốc'],
     ['after the first batch', at(100, 102, { initialBatch: 100 }, { nextTurnAt: null }), 'Còn 2 chương gốc · khoảng 1 ngày nữa là hết'],

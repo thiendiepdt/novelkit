@@ -50,7 +50,7 @@ function timeLeft({ turnGapMinutes, postWindows }: StorySettings, turns: number,
 
 /** Where a story stands, in one line under its progress bar. */
 export function describeStory(story: StoryView, now: number): string {
-  const { originalsOnTtc: done, originalsTotal: total, lastBoardPostAt, settings } = story;
+  const { originalsOnTtc: done, originalsTotal: total, partsSkipped, lastBoardPostAt, settings } = story;
   const batch = Math.min(settings.initialBatch, total);
   const parts: string[] = [];
   if (total === 0) parts.push('Server chưa có chương nào');
@@ -59,7 +59,10 @@ export function describeStory(story: StoryView, now: number): string {
   else {
     parts.push(`Còn ${total - done} chương gốc`);
     if (isPosting(story)) {
-      parts.push(`khoảng ${timeLeft(settings, Math.ceil((total - done) / settings.perTurn), now)} nữa là hết`);
+      // Chapters left out as too short take no turn; which ones are still ahead is not known, so
+      // they count as evenly spread over the story.
+      const posted = ((total - done) * (total - partsSkipped)) / total;
+      parts.push(`khoảng ${timeLeft(settings, Math.max(1, Math.ceil(posted / settings.perTurn)), now)} nữa là hết`);
       if (story.nextTurnAt !== null) parts.push(`lượt kế: ${nextTurnText(story, now)}`);
       if (story.crowded) parts.push(CROWDED_TEXT);
     }
