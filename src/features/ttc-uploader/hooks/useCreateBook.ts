@@ -6,6 +6,7 @@ import { uploadCover } from '../api';
 import { aiFillBook, isAiConfigured } from '../ai/client';
 import { titleUsesToi } from '../ai/fill';
 import { checkCopyright, EMPTY_CREATE_BOOK, fetchCreateBookForm, submitCreateBook } from '../createBookApi';
+import { phienAmAuthor } from '../phienAm/phienAm';
 import { createStoryProxy, PROXY_UNUSABLE } from '../proxy';
 import { detectChapterLookup, detectSource, fetchSourceBook, fetchSourceCover, SOURCE_LABELS } from '../sources';
 import type { SourceBook } from '../sources';
@@ -74,6 +75,10 @@ export function useCreateBook() {
   const [cropSrc, setCropSrc] = useState<string | null>(null);
   const ownedCropUrl = useRef<string | null>(null);
   const coverUrl = useRef<string | null>(null);
+  /** The author's name last filled in from the original one: a shown name that differs was typed by the user. */
+  const readAuthor = useRef('');
+  /** Bumped per reading, so a slow one cannot undo a newer one. */
+  const authorRequest = useRef(0);
 
   // ─── Load form config ─────────────────────────────────────
   useEffect(() => {
@@ -115,6 +120,28 @@ export function useCreateBook() {
     setData((prev) => ({ ...prev, [name]: value }));
   }, []);
 
+  /** Show the reading of the original name, unless the user typed another name. */
+  const showAuthor = useCallback((reading: string) => {
+    const previous = readAuthor.current;
+    readAuthor.current = reading;
+    setData((prev) => (prev.author.trim() === '' || prev.author === previous ? { ...prev, author: reading } : prev));
+  }, []);
+
+  /** The original name, typed or pasted: the shown name follows it. */
+  const setOriginalAuthor = useCallback(
+    async (original: string) => {
+      const request = ++authorRequest.current;
+      setField('author_original', original);
+      try {
+        const reading = await phienAmAuthor(original);
+        if (request === authorRequest.current) showAuthor(reading);
+      } catch {
+        // The table could not be loaded: the shown name is typed by hand.
+      }
+    },
+    [setField, showAuthor],
+  );
+
   const setSubCategory = useCallback((index: 0 | 1 | 2, value: string) => {
     setData((prev) => {
       const next: [string, string, string] = [...prev.sub_categories];
@@ -127,10 +154,11 @@ export function useCreateBook() {
   const setType = useCallback(
     (type: BookType) => {
       const displayName = form?.displayName ?? '';
+      const reading = readAuthor.current;
       setData((prev) => {
         if (type === 'sang-tac') return { ...prev, type, author: displayName || prev.author };
         const wasOwnName = prev.type === 'sang-tac' && prev.author === displayName;
-        return { ...prev, type, author: wasOwnName ? '' : prev.author };
+        return { ...prev, type, author: wasOwnName ? reading : prev.author };
       });
     },
     [form],
@@ -193,13 +221,15 @@ export function useCreateBook() {
 
   /**
    * Read the source book behind the link field and apply what needs no model: the
-   * Chinese title, the canonical link, the original author, and the cover (downloaded in
-   * the background). Switching to a different book first clears everything derived from
+   * Chinese title, the canonical link, the author (original and as shown), and the cover
+   * (downloaded in the background). Switching to a different book first clears everything derived from
    * the previous one, so a failure further down cannot leave one book's translation and
    * cover next to another book's source fields.
    */
   const readSource = useCallback(async (): Promise<{ book: SourceBook; key: string }> => {
     const book = await fetchSourceBook(data.chinese_link);
+    const reading = await phienAmAuthor(book.author).catch(() => '');
+    authorRequest.current++;
     const key = `${book.source}:${book.bookId}`;
     const switchedBook = filledFrom.current !== null && filledFrom.current !== key;
     filledFrom.current = key;
@@ -225,9 +255,11 @@ export function useCreateBook() {
       chinese_link: book.link,
       author_original: book.author,
     }));
+    // After a switch the shown name is empty by now, so it is always filled in.
+    showAuthor(reading);
     setSourceCoverUrls(book.coverUrls);
     return { book, key };
-  }, [data.chinese_link, replaceCover]);
+  }, [data.chinese_link, replaceCover, showAuthor]);
 
   /** The link field names a book on a supported site (a chapter link counts). */
   const canDownloadSourceCover =
@@ -322,7 +354,7 @@ export function useCreateBook() {
 
       if (!aiConfigured) {
         setNotice(
-          `Đã lấy tên gốc và tác giả gốc từ ${sourceLabel}. Chưa cấu hình API key cho AI nên chưa dịch được tên truyện, tác giả và văn án.`,
+          `Đã lấy tên gốc và tác giả từ ${sourceLabel}. Chưa cấu hình API key cho AI nên chưa dịch được tên truyện và văn án.`,
         );
         return;
       }
@@ -333,7 +365,6 @@ export function useCreateBook() {
       setData((prev) => ({
         ...prev,
         title: filled.title,
-        author: filled.author || prev.author,
         gender: filled.gender || prev.gender,
         category: filled.category || prev.category,
         sub_categories: filled.sub_categories,
@@ -455,6 +486,7 @@ export function useCreateBook() {
     canDownloadSourceCover,
     cropSrc,
     setField,
+    setOriginalAuthor,
     setSubCategory,
     setType,
     runAiFill,

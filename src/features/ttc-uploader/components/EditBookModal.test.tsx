@@ -25,7 +25,7 @@ const EDIT_PAGE = `<html><body>
   <input type="radio" name="gender" value="Nam" checked>
   <input type="hidden" name="type" value="truyen-dich">
   <input type="radio" name="story_length" value="Truyện dài" checked>
-  <input name="author" value="Khán Ngã Nhất Mệnh Thông Quan">
+  <input name="author" value="Xem Ta Nhất Mệnh">
   <input name="author_original" value="看我壹掵通关">
   <select name="category"><option value="Đô thị" selected>Đô thị</option><option value="Huyền huyễn">Huyền huyễn</option></select>
   <select name="sub_categories"><option value="Cơ Trí" selected>Cơ Trí</option><option value="Kiêu Ngạo">Kiêu Ngạo</option></select>
@@ -72,7 +72,8 @@ const QIDIAN_PAGE =`<html><script id="vite-plugin-ssr_pageContext" type="applica
 
 const AI_REPLY = JSON.stringify({
   title: 'Thi Đại Học Thức Tỉnh Đế Kỵ',
-  author: 'Khán Ngã Nhất Mệnh Thông Quan',
+  // Models answer with it anyway; the form must not take it.
+  author: 'Xem Ta Một Mạng Qua Màn',
   gender: 'Nam',
   category: 'Huyền huyễn',
   tinh_cach: 'Kiêu Ngạo',
@@ -238,6 +239,7 @@ describe('EditBookModal AI re-fill', () => {
     // Category, then the three sub-categories: the one the model left empty keeps its old value.
     expect(selects.map((s) => s.value)).toEqual(['Huyền huyễn', 'Kiêu Ngạo', 'Đô Thị Dị Năng', 'Sảng Văn']);
     expect(await screen.findByText(/Đã điền lại từ Qidian/)).toBeTruthy();
+    expect(field('author').value).toBe('Khán Ngã Nhất Mệnh Thông Quan');
     expect(screen.getByText(/giữ giá trị cũ/).textContent).toMatch(/AI chưa chọn được: Bối cảnh/);
 
     // The title is never changed quietly.

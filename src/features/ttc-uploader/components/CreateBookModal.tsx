@@ -323,7 +323,7 @@ export function CreateBookModal({ onClose, onSuccess }: CreateBookModalProps) {
                       <TitleCaseInput
                         name="author_original"
                         value={data.author_original}
-                        onValueChange={(v) => book.setField('author_original', v)}
+                        onValueChange={(v) => void book.setOriginalAuthor(v)}
                         placeholder="Tên gốc tác giả"
                         required
                       />

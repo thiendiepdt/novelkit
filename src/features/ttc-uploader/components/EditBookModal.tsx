@@ -189,13 +189,13 @@ export function EditBookModal({ bookId, pending = false, onClose, onSuccess }: E
     setSuggestedTitle(null);
     const result = await refill.aiRefill();
     if (!result || !formData) return;
-    const { filled, book } = result;
+    const { filled, author, book } = result;
 
     setFormData((prev) =>
       prev
         ? {
             ...prev,
-            author: filled.author || prev.author,
+            author: author || prev.author,
             category: filled.category || prev.category,
             // Positional [tính cách, bối cảnh, lưu phái]; keep what the model could not pick.
             sub_categories: filled.sub_categories.map((value, i) => value || prev.sub_categories[i] || ''),

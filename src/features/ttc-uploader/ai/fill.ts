@@ -4,10 +4,12 @@ import type { SourceBook } from '../sources/types';
 import { toTitleCase } from '../utils/titleCase';
 import { TASK_CONTEXT, TRANSLATION_STYLE_GUIDE } from './styleGuide';
 
-/** What the model fills in: the Vietnamese-facing fields of TTC's create-story form. */
+/**
+ * What the model fills in: the Vietnamese-facing fields of TTC's create-story form. The author's
+ * name is not one of them: it is read from the original name (`phienAm/`).
+ */
 export interface AiFillResult {
   title: string;
-  author: string;
   /** '' when the model gave no usable value (the form keeps its current choice). */
   gender: 'Nam' | 'Nữ' | '';
   category: string;
@@ -29,7 +31,6 @@ ${TASK_CONTEXT}
   + Cách dịch tùy theo "Loại truyện đăng":
     * Truyện Convert: ưu tiên phiên âm Hán-Việt theo cách cộng đồng truyện convert vẫn đặt tên; chỗ nào Hán-Việt tối nghĩa thì dịch nghĩa cho tự nhiên.
     * Truyện Dịch: dịch nghĩa sang tiếng Việt tự nhiên theo đúng Quy tắc dịch, đọc lên hiểu ngay như tên một bản dịch hoàn chỉnh. Chỉ giữ Hán-Việt cho tên riêng và các thuật ngữ thể loại đã quen thuộc (tu tiên, trùng sinh, hệ thống, thiên phú...). Không ghép từ Hán-Việt mà người đọc phổ thông không hiểu. Ví dụ: 高考 dịch là "Thi Đại Học", không viết "Cao Khảo"; 觉醒 dịch là "Thức Tỉnh", không viết "Giác Tỉnh".
-- author: tên tác giả phiên âm Hán-Việt, viết hoa chữ cái đầu mỗi từ.
 - gender: "Nam" nếu là truyện nam tần, "Nữ" nếu là truyện nữ tần.
 - category: chọn ĐÚNG MỘT giá trị trong danh sách category.
 - tinh_cach, boi_canh, luu_phai: BẮT BUỘC, mỗi mục chọn ĐÚNG MỘT giá trị trong danh sách tương ứng. Không được để trống. Khi văn án không nói rõ (nhất là tính cách nhân vật chính), hãy suy luận từ thể loại, nhãn gốc và giọng văn rồi chọn giá trị gần nhất.
@@ -39,7 +40,7 @@ ${TASK_CONTEXT}
 ${TRANSLATION_STYLE_GUIDE}
 
 # Đầu ra
-Trả về DUY NHẤT một JSON object với đúng các khoá: title, author, gender, category, tinh_cach, boi_canh, luu_phai, description. Không in phần suy nghĩ, không giải thích, không markdown.`;
+Trả về DUY NHẤT một JSON object với đúng các khoá: title, gender, category, tinh_cach, boi_canh, luu_phai, description. Không in phần suy nghĩ, không giải thích, không markdown.`;
 
 /**
  * True when a title still carries the first-person "tôi", which the house style bans
@@ -80,7 +81,6 @@ export function buildFillPrompt(
     `Loại truyện đăng: ${TYPE_LABELS[type]}`,
     `Nguồn: ${SOURCE_LABELS[book.source]}`,
     `Tên truyện (tiếng Trung): ${book.title}`,
-    `Tác giả (tiếng Trung): ${book.author}`,
     `Phân loại gốc: ${book.category || '(không rõ)'}`,
     `Nhãn gốc: ${book.tags.length ? book.tags.join(', ') : '(không có)'}`,
   ];
@@ -239,7 +239,6 @@ export function parseFillResponse(reply: string, options: EditBookOptions): AiFi
 
   return {
     title,
-    author: toTitleCase(text(json.author)),
     gender: gender === 'nam' ? 'Nam' : gender === 'nữ' || gender === 'nu' ? 'Nữ' : '',
     category: pickOption(json.category, options.categories),
     sub_categories: [

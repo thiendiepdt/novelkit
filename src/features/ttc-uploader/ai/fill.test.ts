@@ -42,7 +42,7 @@ describe('buildFillPrompt', () => {
   it('carries the source metadata and every option list the model must choose from', () => {
     const { system, user } = buildFillPrompt(BOOK, OPTIONS, 'truyen-cv');
 
-    expect(system).toContain('title, author, gender, category, tinh_cach, boi_canh, luu_phai, description');
+    expect(system).toContain('title, gender, category, tinh_cach, boi_canh, luu_phai, description');
     // Title style depends on the story type: both styles are described, the user prompt says which applies.
     expect(system).toContain('Truyện Convert: ưu tiên phiên âm Hán-Việt');
     expect(system).toContain('Truyện Dịch: dịch nghĩa sang tiếng Việt tự nhiên');
@@ -70,7 +70,9 @@ describe('buildFillPrompt', () => {
     expect(system).toContain('Chỉ dùng Hán-Việt cho tên riêng');
     expect(system).toContain('Dịch đủ mọi câu, mọi đoạn theo đúng thứ tự');
     expect(user).toContain('Tên truyện (tiếng Trung): 诡秘之主');
-    expect(user).toContain('Tác giả (tiếng Trung): 爱潜水的乌贼');
+    // The author's name is not the model's business.
+    expect(system + user).not.toMatch(/author|tác giả \(/i);
+    expect(user).not.toContain('爱潜水的乌贼');
     expect(user).toContain('Nhãn gốc: 异世大陆, 轻小说');
     expect(user).toContain('Đối tượng theo nguồn: truyện Nam');
     expect(user).toContain('我从诡秘中醒来。');
@@ -176,7 +178,6 @@ describe('parseFillResponse', () => {
   it('normalizes a clean JSON reply', () => {
     expect(parseFillResponse(JSON.stringify(reply), OPTIONS)).toEqual({
       title: 'Quỷ Bí Chi Chủ',
-      author: 'Ái Tiềm Thủy Đích Ô Tặc',
       gender: 'Nam',
       category: 'Huyền huyễn',
       sub_categories: ['Cơ Trí', 'Tây Phương Kỳ Huyền', 'Xuyên Không'],
@@ -226,7 +227,6 @@ Ban ngày, nàng chăm sóc nhị thiếu gia.",
 
     expect(parseFillResponse(broken, OPTIONS)).toMatchObject({
       title: 'Bí Mật Với Con Trai Ông Chủ',
-      author: 'Tức Phong',
       gender: 'Nữ',
       description: 'Lệ tiên sinh nói: "Cô phải chăm sóc đứa con út."\n\nBan ngày, nàng chăm sóc nhị thiếu gia.',
     });

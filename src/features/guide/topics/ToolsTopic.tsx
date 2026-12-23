@@ -6,8 +6,8 @@ export function ToolsTopic() {
     <>
       <Section title="Đăng truyện mới, để AI điền hồ sơ">
         <p>
-          Form đăng truyện của TTC có nhiều ô. Bạn chỉ cần dán link truyện gốc, AI đọc trang đó rồi điền giúp tên, tác giả, thể loại, giới thiệu và
-          ảnh bìa.
+          Form đăng truyện của TTC có nhiều ô. Bạn chỉ cần dán link truyện gốc, AI đọc trang đó rồi điền giúp tên, thể loại, giới thiệu và ảnh
+          bìa. Tên tác giả không qua AI: app phiên âm Hán-Việt từng chữ của tên gốc, như Quick Translator.
         </p>
         <Figure caption="AI chỉ điền sẵn. Bạn xem lại và sửa trước khi gửi.">
           <Flow>

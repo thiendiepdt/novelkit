@@ -4,6 +4,7 @@ import { aiFillBook, isAiConfigured } from '../ai/client';
 import type { AiFillOutcome } from '../ai/client';
 import { fetchSourceBook, fetchSourceCover, SOURCE_LABELS } from '../sources';
 import type { SourceBook } from '../sources';
+import { phienAmAuthor } from '../phienAm/phienAm';
 import type { EditBookOptions } from '../types';
 
 /** Rust commands reject with a bare string, JS code with an Error: show either. */
@@ -45,8 +46,11 @@ export function useSourceRefill(link: string, options: EditBookOptions | null, t
     return book;
   }, [link]);
 
-  /** Read the source and ask the model again. Resolves with null when it failed (error is set). */
-  const aiRefill = useCallback(async (): Promise<{ filled: AiFillOutcome; book: SourceBook } | null> => {
+  /**
+   * Read the source and ask the model again; `author` is the reading of the source's author, ''
+   * when there is none. Resolves with null when it failed (error is set).
+   */
+  const aiRefill = useCallback(async (): Promise<{ filled: AiFillOutcome; author: string; book: SourceBook } | null> => {
     if (!options || step) return null;
     setError(null);
     try {
@@ -54,7 +58,8 @@ export function useSourceRefill(link: string, options: EditBookOptions | null, t
       const book = await readSource();
       setStep('AI đang dịch và phân loại...');
       const filled = await aiFillBook(ai, book, options, type === 'truyen-dich' ? 'truyen-dich' : 'truyen-cv');
-      return { filled, book };
+      const author = await phienAmAuthor(book.author).catch(() => '');
+      return { filled, author, book };
     } catch (e) {
       setError(errorMessage(e, 'AI điền thất bại'));
       return null;

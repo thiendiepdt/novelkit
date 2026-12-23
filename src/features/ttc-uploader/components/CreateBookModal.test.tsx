@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { SettingsProvider } from '@/features/settings/context/SettingsContext';
 import { SettingsModalProvider } from '@/features/settings/context/SettingsModalContext';
 import { CreateBookModal } from './CreateBookModal';
@@ -53,7 +53,8 @@ const FANQIE_PAGE = `<html><script>window.__INITIAL_STATE__=${JSON.stringify({
 
 const AI_REPLY = JSON.stringify({
   title: 'quỷ bí chi chủ',
-  author: 'ái tiềm thủy đích ô tặc',
+  // Models answer with it anyway; the form must not take it.
+  author: 'Mực Thích Lặn',
   gender: 'Nam',
   category: 'Huyền huyễn',
   tinh_cach: 'Cơ Trí',
@@ -166,7 +167,8 @@ describe('CreateBookModal', () => {
     await waitFor(() => expect(field('chinese_title').value).toBe('诡秘之主'));
     expect(field('author_original').value).toBe('爱潜水的乌贼');
     expect(field('title').value).toBe('');
-    expect(await screen.findByText(/Chưa cấu hình API key cho AI nên chưa dịch được/)).toBeTruthy();
+    expect(await screen.findByText(/Chưa cấu hình API key cho AI nên chưa dịch được tên truyện và văn án/)).toBeTruthy();
+    expect(field('author').value).toBe('Ái Tiềm Thủy Đích Ô Tặc');
     expect(screen.getByRole('button', { name: 'Mở cài đặt AI' })).toBeTruthy();
     expect(callsOf('ai_generate_json')).toHaveLength(0);
   });
@@ -355,7 +357,7 @@ describe('CreateBookModal', () => {
     expect(field('author_original').value).toBe('即枫');
     // ...and nothing of book A is left to be posted under book B's name.
     expect(field('title').value).toBe('');
-    expect(field('author').value).toBe('');
+    expect(field('author').value).toBe('Tức Phong');
     expect(field('description').value).toBe('');
     const selects = Array.from(document.querySelectorAll('#createBookForm select')) as HTMLSelectElement[];
     expect(selects.map((s) => s.value)).toEqual(['', '', '', '']);
@@ -379,6 +381,61 @@ describe('CreateBookModal', () => {
     expect(field('title').value).toBe('Quỷ Bí Chi Chủ');
     expect(field('description').value).toBe('Trong làn sóng hơi nước và máy móc.\n\nTa tỉnh lại từ quỷ bí.');
     expect(screen.getByAltText('Ảnh bìa')).toBeTruthy();
+  });
+
+  describe("the author's name", () => {
+    const type = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+
+    it('follows the original name typed by hand, until the user types another one', async () => {
+      mockBackend();
+      renderModal();
+      await screen.findByLabelText('Link truyện gốc');
+
+      type('author_original', '唐家三少');
+      await waitFor(() => expect(field('author').value).toBe('Đường Gia Tam Thiếu'));
+      type('author_original', '我吃西红柿');
+      await waitFor(() => expect(field('author').value).toBe('Ngã Cật Tây Hồng Thị'));
+
+      type('author', 'Cà Chua');
+      type('author_original', '唐家三少');
+      // The reading comes in asynchronously: give a wrong one the time to show up.
+      await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+      expect(field('author').value).toBe('Cà Chua');
+
+      // Emptied by the user: it follows again.
+      type('author', '');
+      type('author_original', '即枫');
+      await waitFor(() => expect(field('author').value).toBe('Tức Phong'));
+    });
+
+    it('keeps the name the user typed when the same book is read again, and takes the new one for another book', async () => {
+      mockBackend({ source_fetch_text: (args) => (String(args.url).includes('fanqie') ? FANQIE_PAGE : QIDIAN_PAGE) });
+      renderModal();
+      await fillLinkAndRunAi('https://www.qidian.com/book/1010868264/');
+      await waitFor(() => expect(field('author').value).toBe('Ái Tiềm Thủy Đích Ô Tặc'));
+
+      type('author', 'Mực');
+      fireEvent.click(await screen.findByRole('button', { name: /AI điền/ }));
+      await waitFor(() => expect(callsOf('source_fetch_text')).toHaveLength(2));
+      await screen.findByText(/Đã lấy tên gốc và tác giả từ Qidian/);
+      expect(field('author').value).toBe('Mực');
+
+      await fillLinkAndRunAi('https://fanqienovel.com/page/7276384138653862966');
+      await waitFor(() => expect(field('author_original').value).toBe('丧狐'));
+      await waitFor(() => expect(field('author').value).toBe('Tang Hồ'));
+    });
+
+    it('comes back when the type leaves "Sáng Tác"', async () => {
+      mockBackend();
+      renderModal();
+      await screen.findByLabelText('Link truyện gốc');
+      type('author_original', '唐家三少');
+      await waitFor(() => expect(field('author').value).toBe('Đường Gia Tam Thiếu'));
+      fireEvent.click(screen.getByRole('button', { name: /Sáng Tác/ }));
+      expect(field('author').value).toBe('Thương Hải Hoành Lưu');
+      fireEvent.click(screen.getByRole('button', { name: /Convert/ }));
+      expect(field('author').value).toBe('Đường Gia Tam Thiếu');
+    });
   });
 
   it('points out a title that still says "Tôi" despite the house style', async () => {
