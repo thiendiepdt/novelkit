@@ -31,6 +31,7 @@ export function ServerComparisonTable({ engine, story, account }: ServerComparis
       sourceName="Server"
       counts={data ? [`${data.server.length} chương trên server`, `${data.ttc.length} chương TTC`] : []}
       analysis={analysis}
+      skipped={data?.skipped ?? undefined}
       statusText={STATUS_TEXT}
       loading={loading && !data ? 'Đang tải danh sách chương từ server và TTC...' : null}
       empty={data ? 'Server chưa có chương nào của truyện này. Đẩy folder lên server trước.' : 'Chưa tải được danh sách chương.'}

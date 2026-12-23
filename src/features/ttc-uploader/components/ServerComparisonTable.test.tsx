@@ -16,7 +16,8 @@ const STORY = {
 } as StoryView;
 
 const parts = vi.fn<BoardEngine['parts']>();
-const engine = { parts } as unknown as BoardEngine;
+const skipped = vi.fn<BoardEngine['skipped']>();
+const engine = { parts, skipped } as unknown as BoardEngine;
 const table = (story: StoryView) => <ServerComparisonTable engine={engine} story={story} account="me" />;
 /** Chapter, both titles, both word counts and the verdict of each row. */
 const rows = () =>
@@ -26,7 +27,10 @@ const refreshButton = () => screen.getByRole<HTMLButtonElement>('button', { name
 beforeEach(() => {
   // jsdom has no layout: the auto-scroll to the first changed row is a no-op here.
   Element.prototype.scrollIntoView = vi.fn();
+  localStorage.clear();
   parts.mockReset();
+  skipped.mockReset();
+  skipped.mockResolvedValue([]);
   fetchAllChapters.mockReset();
   parts.mockResolvedValue([part(1), part(2, 'Chương 2 (sửa)'), part(3)]);
   fetchAllChapters.mockResolvedValue([onTtc(1), onTtc(2)]);
@@ -72,6 +76,29 @@ describe('ServerComparisonTable', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Không kết nối được server nổi bảng');
     expect(rows()).toHaveLength(3);
     expect(refreshButton().disabled).toBe(false);
+  });
+
+  it('tells which chapters the server leaves out, and shows them in place', async () => {
+    skipped.mockResolvedValue([{ originalNo: 2, title: 'Lời tác giả', wordCount: 120, after: 1 }]);
+    render(table(STORY));
+    expect(await screen.findByText('Đã bỏ 1 chương dưới 500 chữ, không đăng lên TTC.')).toBeTruthy();
+    expect(skipped).toHaveBeenCalledWith(7);
+    expect(rows()).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Hiện chương đã bỏ' }));
+    expect(rows()[1]).toBe('– | - | - | Lời tác giả | 120 | Bỏ · dưới 500 chữ');
+    expect(rows()).toHaveLength(4);
+    expect(screen.getByText('3 chương trên server')).toBeTruthy();
+  });
+
+  it.each([
+    ['is too old to have the list', () => skipped.mockResolvedValue(null)],
+    ['cannot give the list', () => skipped.mockRejectedValue(new BoardApiError(500, 'internal', 'Lỗi'))],
+  ])('compares without a notice when the server %s', async (_name, arrange) => {
+    arrange();
+    render(table(STORY));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(screen.queryByText(/Đã bỏ/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('says that the server has no chapter yet', async () => {

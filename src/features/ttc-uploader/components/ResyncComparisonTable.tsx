@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { Lightbulb } from 'lucide-react';
 import { Tooltip } from '@/shared/components';
 import { compareChapters } from '../utils/syncCompare';
-import { ChapterComparisonTable } from './ChapterComparisonTable';
+import { ChapterComparisonTable, type SkippedRow } from './ChapterComparisonTable';
 
 const STATUS_TEXT = { match: 'Khớp (Bỏ qua)', changed: 'Có thay đổi (Cần ghi đè)', new: 'Chương mới (Thêm vào)' } as const;
 
@@ -11,6 +11,8 @@ interface ResyncComparisonTableProps {
   remoteChapters: TtcChapter[];
   localChapters: ParsedChapter[];
   loading?: boolean;
+  /** Chapters of the folder that are not posted for being too short. */
+  skipped?: SkippedRow[];
   onAutoSelectMode: (mode: SyncMode, fromIndex?: number, toIndex?: number) => void;
 }
 
@@ -19,6 +21,7 @@ export function ResyncComparisonTable({
   remoteChapters,
   localChapters,
   loading = false,
+  skipped,
   onAutoSelectMode,
 }: ResyncComparisonTableProps) {
   // Compute analysis and recommendation (remoteChapters is pre-sorted ascending in the hook)
@@ -43,6 +46,7 @@ export function ResyncComparisonTable({
       sourceName="Máy"
       counts={[`${localChapters.length} chương trong máy`, `${remoteChapters.length} chương TTC`]}
       analysis={analysis}
+      skipped={skipped}
       statusText={STATUS_TEXT}
       loading={loading ? 'Đang tải toàn bộ danh sách chương từ TTC...' : null}
       empty="Vui lòng chọn Folder để phân tích chương trong máy."

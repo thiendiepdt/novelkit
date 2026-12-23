@@ -325,6 +325,7 @@ function TtcWorkspace({ auth, account }: { auth: TtcAuth; account: TtcAccountInf
           <ResyncComparisonTable
             remoteChapters={chapters.allRemoteChapters}
             localChapters={chapters.chapters}
+            skipped={chapters.skippedChapters}
             loading={chapters.loadingAllRemote}
             onAutoSelectMode={(mode, fromIndex, toIndex) => {
               chapters.setSyncMode(mode);
