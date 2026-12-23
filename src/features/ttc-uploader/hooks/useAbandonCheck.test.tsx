@@ -18,6 +18,7 @@ vi.mock('../utils/chapterParser', async () => {
     createChapterParser: () => ({
       firstChapter: async (...args: Parameters<typeof parseLocalChapters>) =>
         parseLocalChapters(...args).find(c => c.index === 1) ?? null,
+      allChapters: async (...args: Parameters<typeof parseLocalChapters>) => parseLocalChapters(...args),
       dispose: () => {},
     }),
   };
@@ -112,6 +113,17 @@ describe('useAbandonCheck', () => {
     expect(options).toMatchObject({ book_id: 1, chapters: [{ index: 1, title: 'Chương 1: Một' }] });
     expect(options.chapters).toHaveLength(1);
     expect(result.current.jobIds).toEqual({ 1: 'job-1', 4: 'job-4' });
+  });
+
+  it('says so when every chapter of the folder is left out as too short', async () => {
+    localStorage.setItem('nk_book_settings', JSON.stringify({
+      1: { ttcUploader: { folderPath: '/books/1', enableSplit: false, skipShortChapters: true } },
+    }));
+    const { result } = renderHook(() => useAbandonCheck(), { wrapper });
+    await act(() => result.current.runCheck());
+    await waitFor(() => expect(result.current.checking).toBe(false));
+    const row = result.current.rows.find(r => r.book.id === 1)!;
+    expect(row.state).toMatchObject({ kind: 'invalid', reason: expect.stringContaining('Mọi chương trong folder đều dưới 500 chữ') });
   });
 
   it('rejects a folder whose numbering starts after chapter 1', async () => {

@@ -132,6 +132,20 @@ describe('useSyncScan', () => {
     expect(byId[5]).toMatchObject({ kind: 'invalid', reason: 'Folder không có file .txt' });
   });
 
+  it('says that every chapter is too short, or that none was found', async () => {
+    const folder = (folderPath: string) => ({ ttcUploader: { folderPath, enableSplit: false, skipShortChapters: true } });
+    localStorage.setItem('nk_book_settings', JSON.stringify({ 1: folder('/books/1'), 2: folder('/books/none') }));
+    const read = invokeMock.getMockImplementation()!;
+    invokeMock.mockImplementation(async (cmd: string, args: Record<string, unknown>) =>
+      args?.folderPath === '/books/none' ? [{ name: 'a.txt', text: 'không có tiêu đề' }] : read(cmd, args));
+    const { result } = renderHook(() => useSyncScan('thiendiepdt'), { wrapper });
+    await act(() => result.current.runScan());
+    await waitFor(() => expect(result.current.checking).toBe(false));
+    const byId = Object.fromEntries(result.current.rows.map(r => [r.book.id, r.state]));
+    expect(byId[1]).toEqual({ kind: 'invalid', reason: 'Mọi chương trong folder đều dưới 500 chữ nên bị bỏ, không còn chương nào để đăng' });
+    expect(byId[2]).toEqual({ kind: 'invalid', reason: 'Không tách được chương nào từ folder' });
+  });
+
   it('queues one job per story, pinned to the account, with the planned chapters', async () => {
     const { result } = renderHook(() => useSyncScan('thiendiepdt'), { wrapper });
     await act(() => result.current.runScan());

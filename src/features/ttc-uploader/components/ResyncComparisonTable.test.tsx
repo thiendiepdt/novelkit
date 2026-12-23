@@ -180,10 +180,25 @@ describe('ResyncComparisonTable', () => {
 
     it('shows left-out rows when the folder has no other chapter', () => {
       render(table([{ ...AUTHOR, after: 0 }, { ...AUTHOR, title: 'Thông báo', after: 0 }], [], []));
-      expect(screen.getByText(/Vui lòng chọn Folder/)).toBeTruthy();
+      expect(screen.getByText(/Mọi chương trong folder đều dưới 500 chữ/)).toBeTruthy();
+      expect(screen.queryByText(/Vui lòng chọn Folder/)).toBeNull();
       show();
       expect(localTitles()).toEqual(['Lời tác giả', 'Thông báo']);
-      expect(screen.queryByText(/Vui lòng chọn Folder/)).toBeNull();
+      expect(screen.queryByText(/Mọi chương trong folder đều dưới 500 chữ/)).toBeNull();
+    });
+
+    it('asks for a folder when there is none', () => {
+      render(table([], [], []));
+      expect(screen.getByText(/Vui lòng chọn Folder/)).toBeTruthy();
+    });
+
+    it('puts them right with a TTC offset, several in a row, and after the last chapter', () => {
+      const note = (title: string, after: number) => ({ title, word_count: 120, after });
+      const skipped = [note('Mở đầu', 10), note('Ghi chú 1', 11), note('Ghi chú 2', 11), note('Lời kết', 12)];
+      render(table(skipped, [local(11), local(12)], range(1, 12).map(remote)));
+      show();
+      expect(localTitles()).toEqual(['Mở đầu', 'Chương 11', 'Ghi chú 1', 'Ghi chú 2', 'Chương 12', 'Lời kết']);
+      expect(cells().map((c) => c[0])).toEqual(['–', '11', '–', '–', '12', '–']);
     });
   });
 });

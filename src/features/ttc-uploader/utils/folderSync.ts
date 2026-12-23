@@ -17,8 +17,11 @@ export type FolderSyncStatus =
 export const isUnsynced = (status: FolderSyncStatus | undefined) =>
   !!status && (status.kind === 'ahead' || status.kind === 'changed' || status.kind === 'error');
 
+/** Said of a folder in which no chapter was found. */
+export const NO_CHAPTER = 'Không tách được chương nào từ folder';
+
 export function folderVerdict(local: ParsedChapter[], book: Pick<TtcStory, 'total_chapters' | 'latest_chapter_title'>): FolderSyncStatus {
-  if (local.length === 0) return { kind: 'error', reason: 'Không tách được chương nào từ folder' };
+  if (local.length === 0) return { kind: 'error', reason: NO_CHAPTER };
   const localCount = Math.max(...local.map((c) => c.index));
   const remoteCount = book.total_chapters;
   if (localCount > remoteCount) return { kind: 'ahead', localCount, remoteCount };

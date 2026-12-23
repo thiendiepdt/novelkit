@@ -7,6 +7,7 @@ import { isPendingApproval } from '../types';
 import type { TtcStory, TtcChaptersResponse, ParsedChapter, UploadOptions } from '../types';
 import { parseOptionsFromSettings, applyChapterPrices } from '../utils/localChapters';
 import { createChapterParser, type ChapterParser } from '../utils/chapterParser';
+import { noChapterReason } from '../utils/noChapters';
 import { daysSinceUpdate, sameChapterTitle } from '../utils/abandon';
 import { fetchAllBooks } from '../utils/ttcLists';
 import { useBoard } from '../board';
@@ -102,19 +103,22 @@ export function useAbandonCheck(account?: string | null) {
     if (files.length === 0) return { kind: 'invalid', reason: 'Folder không có file .txt' };
 
     const settings = getSettings(book.id);
-    parserRef.current ??= createChapterParser();
+    const parser = (parserRef.current ??= createChapterParser());
+    const parseOptions = parseOptionsFromSettings(settings);
     let first: ParsedChapter | null;
     try {
-      first = await parserRef.current.firstChapter(files, parseOptionsFromSettings(settings));
+      first = await parser.firstChapter(files, parseOptions);
+      if (!first) {
+        const skip = settings.ttcUploader.skipChapters;
+        return {
+          kind: 'invalid',
+          reason: skip > 0
+            ? `Folder bắt đầu từ chương ${skip + 1} (bỏ qua ${skip} chương)`
+            : await noChapterReason(parser, files, parseOptions, 'Không tách được chương 1 từ folder'),
+        };
+      }
     } catch (e) {
       return { kind: 'invalid', reason: `Lỗi tách chương: ${errorMessage(e)}` };
-    }
-    if (!first) {
-      const skip = settings.ttcUploader.skipChapters;
-      return {
-        kind: 'invalid',
-        reason: skip > 0 ? `Folder bắt đầu từ chương ${skip + 1} (bỏ qua ${skip} chương)` : 'Không tách được chương 1 từ folder',
-      };
     }
 
     const { chapterPrice, vipFromChapter, vipMinWords, uploadDelayMs, unlockTimer } = settings.ttcUploader;

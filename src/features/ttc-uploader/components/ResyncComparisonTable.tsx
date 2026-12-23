@@ -2,6 +2,7 @@ import type { TtcChapter, ParsedChapter, SyncMode } from '../types';
 import { useMemo } from 'react';
 import { Lightbulb } from 'lucide-react';
 import { Tooltip } from '@/shared/components';
+import { ALL_LEFT_OUT } from '../utils/noChapters';
 import { compareChapters } from '../utils/syncCompare';
 import { ChapterComparisonTable, type SkippedRow } from './ChapterComparisonTable';
 
@@ -49,7 +50,7 @@ export function ResyncComparisonTable({
       skipped={skipped}
       statusText={STATUS_TEXT}
       loading={loading ? 'Đang tải toàn bộ danh sách chương từ TTC...' : null}
-      empty="Vui lòng chọn Folder để phân tích chương trong máy."
+      empty={skipped && skipped.length > 0 ? `${ALL_LEFT_OUT}.` : 'Vui lòng chọn Folder để phân tích chương trong máy.'}
     >
       {localChapters.length > 0 && (
         <div className="flex items-center gap-3 bg-bg-primary border border-border-main px-3 py-1 rounded-lg flex-1 min-w-64">

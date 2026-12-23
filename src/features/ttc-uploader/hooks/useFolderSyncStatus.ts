@@ -4,8 +4,9 @@ import { useSettingsContext } from '@/features/settings/context/SettingsContext'
 import type { ChapterFile } from '@/features/chapter-splitter/utils/splitter';
 import type { TtcStory } from '../types';
 import { createChapterParser, type ChapterParser } from '../utils/chapterParser';
-import { folderVerdict, type FolderSyncStatus } from '../utils/folderSync';
+import { NO_CHAPTER, folderVerdict, type FolderSyncStatus } from '../utils/folderSync';
 import { parseOptionsFromSettings } from '../utils/localChapters';
+import { noChapterReason } from '../utils/noChapters';
 
 const errorMessage = (e: unknown) => (e instanceof Error && e.message ? e.message : String(e));
 
@@ -62,8 +63,12 @@ export function useFolderSyncStatus(books: TtcStory[], active: boolean) {
             status = { kind: 'error', reason: 'Folder không có file .txt' };
           } else {
             parserRef.current ??= createChapterParser();
-            const local = await parserRef.current.allChapters(files, parseOptionsFromSettings(getSettingsForBook(book.id)));
-            status = folderVerdict(local, book);
+            const parser = parserRef.current;
+            const opts = parseOptionsFromSettings(getSettingsForBook(book.id));
+            const local = await parser.allChapters(files, opts);
+            status = local.length > 0
+              ? folderVerdict(local, book)
+              : { kind: 'error', reason: await noChapterReason(parser, files, opts, NO_CHAPTER) };
           }
         } catch (e) {
           status = { kind: 'error', reason: `Không đọc được folder: ${errorMessage(e)}` };

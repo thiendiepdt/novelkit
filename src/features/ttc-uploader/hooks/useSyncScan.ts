@@ -6,7 +6,9 @@ import { useUploadQueueContext } from '@/shared/context/UploadQueueContext';
 import type { UploadJob } from '@/shared/context/uploadQueueDefs';
 import type { ChapterFile } from '@/features/chapter-splitter/utils/splitter';
 import type { ParsedChapter, TtcStory, UploadOptions } from '../types';
+import { NO_CHAPTER } from '../utils/folderSync';
 import { applyChapterPrices, parseOptionsFromSettings } from '../utils/localChapters';
+import { noChapterReason } from '../utils/noChapters';
 import { createChapterParser, type ChapterParser } from '../utils/chapterParser';
 import { compareChapters, planSync } from '../utils/syncCompare';
 import { fetchAllBooks, fetchAllChapters } from '../utils/ttcLists';
@@ -176,14 +178,15 @@ export function useSyncScan(account?: string | null) {
     if (files.length === 0) return { kind: 'invalid', reason: 'Folder không có file .txt' };
 
     const settings = settingsRef.current.getSettingsForBook(book.id);
-    parserRef.current ??= createChapterParser();
+    const parser = (parserRef.current ??= createChapterParser());
+    const parseOptions = parseOptionsFromSettings(settings);
     let local: ParsedChapter[];
     try {
-      local = await parserRef.current.allChapters(files, parseOptionsFromSettings(settings));
+      local = await parser.allChapters(files, parseOptions);
+      if (local.length === 0) return { kind: 'invalid', reason: await noChapterReason(parser, files, parseOptions, NO_CHAPTER) };
     } catch (e) {
       return { kind: 'invalid', reason: `Lỗi tách chương: ${errorMessage(e)}` };
     }
-    if (local.length === 0) return { kind: 'invalid', reason: 'Không tách được chương nào từ folder' };
 
     let remote;
     try {

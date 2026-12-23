@@ -7,6 +7,7 @@ import { useServerComparison } from '../hooks/useServerComparison';
 import { compareChapters } from '../utils/syncCompare';
 import { ChapterComparisonTable } from './ChapterComparisonTable';
 
+const ALL_LEFT_OUT = 'Mọi chương của truyện này đều dưới 500 chữ nên bị bỏ, server không đăng chương nào.';
 const STATUS_TEXT = { match: 'Khớp', changed: 'Khác nhau', new: 'Chưa lên TTC' } as const;
 
 interface ServerComparisonTableProps {
@@ -34,7 +35,7 @@ export function ServerComparisonTable({ engine, story, account }: ServerComparis
       skipped={data?.skipped ?? undefined}
       statusText={STATUS_TEXT}
       loading={loading && !data ? 'Đang tải danh sách chương từ server và TTC...' : null}
-      empty={data ? 'Server chưa có chương nào của truyện này. Đẩy folder lên server trước.' : 'Chưa tải được danh sách chương.'}
+      empty={!data ? 'Chưa tải được danh sách chương.' : data.skipped?.length ? ALL_LEFT_OUT : 'Server chưa có chương nào của truyện này. Đẩy folder lên server trước.'}
     >
       {text !== null && (
         <div

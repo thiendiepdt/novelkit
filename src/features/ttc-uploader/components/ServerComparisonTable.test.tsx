@@ -108,6 +108,15 @@ describe('ServerComparisonTable', () => {
     expect(screen.queryByText(/khớp hết/)).toBeNull();
   });
 
+  it('says that every chapter is left out, rather than to push the folder', async () => {
+    parts.mockResolvedValue([]);
+    fetchAllChapters.mockResolvedValue([]);
+    skipped.mockResolvedValue([{ originalNo: 1, title: 'Lời tác giả', wordCount: 120, after: 0 }]);
+    render(table(STORY));
+    expect(await screen.findByText(/Mọi chương của truyện này đều dưới 500 chữ/)).toBeTruthy();
+    expect(screen.queryByText(/Đẩy folder lên server trước/)).toBeNull();
+  });
+
   it('reads again when the server posted or got other settings, not at every refresh of the lists', async () => {
     const { rerender } = render(table(STORY));
     await waitFor(() => expect(rows()).toHaveLength(3));
