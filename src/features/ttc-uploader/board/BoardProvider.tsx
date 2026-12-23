@@ -55,6 +55,7 @@ export function BoardProvider({ children }: { children: ReactNode }) {
         parser: () => (parserRef.current ??= createChapterParser()),
         fetchRemote: (bookId, account) => fetchAllChapters(bookId, account),
         settingsFor: (bookId) => live.current.getSettingsForBook(bookId),
+        hasOwnSkipShort: (bookId) => typeof live.current.bookSettings[bookId]?.ttcUploader?.skipShortChapters === 'boolean',
         writeBookSettings: (bookId, patch) => {
           const { splitter, ttcUploader } = bookSections(patch);
           if (Object.keys(splitter).length > 0) live.current.updateBookSettings(bookId, 'splitter', splitter);

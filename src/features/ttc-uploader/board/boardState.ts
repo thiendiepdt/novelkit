@@ -152,6 +152,8 @@ export interface BoardState {
   alerted: string[];
   /** Book ids of stories whose launch got no clear answer, until the server can be asked. */
   maybeOnServer: number[];
+  /** The books of the stories an older app saved were given `skipShortChapters` (`BoardEngine.start`). */
+  skipShortGiven: boolean;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
@@ -198,5 +200,6 @@ export function loadBoardState(raw: string | null): BoardState {
     ),
     alerted: listOf(saved.alerted).filter((key): key is string => typeof key === 'string'),
     maybeOnServer: listOf(saved.maybeOnServer).filter((bookId): bookId is number => typeof bookId === 'number'),
+    skipShortGiven: saved.skipShortGiven === true,
   };
 }

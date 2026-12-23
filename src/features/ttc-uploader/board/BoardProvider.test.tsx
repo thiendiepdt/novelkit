@@ -154,6 +154,20 @@ describe('BoardProvider', () => {
     expect(board.snapshot?.stories).toEqual([STORY]);
   });
 
+  it('reads the settings of the books when it starts: it gives skipShortChapters only to one that has none', async () => {
+    const on = { ...STORY.settings, skipShortChapters: true };
+    storeSet('nk_ttc_board', JSON.stringify({ stories: [{ ...STORY, settings: on }, { ...STORY, id: 2, ttcBookId: 8, settings: on }] }));
+    storeSet('nk_book_settings', JSON.stringify({ 7: { ttcUploader: { skipChapters: 4 } }, 8: { ttcUploader: { skipShortChapters: false } } }));
+    render(<App />);
+    await settle();
+    // Nothing was asked of the server yet.
+    expect(keysAsked()).toEqual([]);
+    expect(settings.bookSettings).toEqual({
+      7: { ttcUploader: { skipChapters: 4, skipShortChapters: true } },
+      8: { ttcUploader: { skipShortChapters: false } },
+    });
+  });
+
   it('waits until a key is typed, and works with the old key meanwhile', async () => {
     render(<App />);
     await pass(0);

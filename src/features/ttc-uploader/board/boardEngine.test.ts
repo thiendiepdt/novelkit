@@ -238,6 +238,10 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
         ttcUploader: { ...books[bookId]?.ttcUploader, ...ttcUploader },
       };
     },
+    /** "Xóa mọi Override của Truyện này" in the settings. */
+    clearBook: (bookId: number) => {
+      delete books[bookId];
+    },
     state: () => JSON.parse(world.saved!) as BoardState,
     start: () => {
       const engine = new BoardEngine(deps);
@@ -271,6 +275,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
     fetchRemote: (bookId, username) => world.fetchRemote(bookId, username),
     localAccounts: () => world.localAccounts(),
     settingsFor: (bookId) => world.settingsFor(bookId),
+    hasOwnSkipShort: (bookId) => typeof books[bookId]?.ttcUploader?.skipShortChapters === 'boolean',
     writeBookSettings: (bookId, patch) => world.writeBookSettings(bookId, patch),
     notify: (title, body) => world.notify(title, body),
     schedule: (fn, ms) => {
@@ -349,6 +354,7 @@ describe('BoardEngine: the list of stories', () => {
       pushed: {},
       alerted: [],
       maybeOnServer: [],
+      skipShortGiven: true,
     });
     expect(world.writeBookSettings.mock.calls).toEqual([
       [7, shared({ maxWords: 2000, chapterPrice: 90 })],
@@ -416,6 +422,108 @@ describe('BoardEngine: the list of stories', () => {
     expect(engine.lockReason(7)).toBeNull();
     expect(engine.lockReason(8)).toBe(LOCKED);
     expect(world.state().pushed).toEqual({ 8: 'b' });
+  });
+});
+
+describe('BoardEngine: skipShortChapters on the day of the update', () => {
+  const ON = { skipShortChapters: true };
+  const OFF = { skipShortChapters: false };
+  /** App 1.11 saved the story as the server gave it, and wrote every setting it knew to the book. */
+  const from111 = (settings: Partial<StorySettings>) => {
+    const saved = story(7, {}, settings);
+    const world = makeWorld({ stories: [saved] });
+    const own: Partial<StorySettings> = shared();
+    delete own.skipShortChapters;
+    const { splitter, ttcUploader } = bookSections(own);
+    world.edit(7, splitter, ttcUploader);
+    world.server.stories = [structuredClone(saved)];
+    return world;
+  };
+  /** What the toolbar shows as unsaved. */
+  const unsaved = (world: ReturnType<typeof makeWorld>, engine: BoardEngine) =>
+    diffSettings(engine.storyOf(7)!.settings, sharedFromApp(world.settingsFor(7)));
+
+  it('gives the book the saved value of the server before anything is asked, and nothing looks edited', async () => {
+    const world = from111(ON);
+    const engine = world.start();
+    expect(world.overview).not.toHaveBeenCalled();
+    expect(world.writeBookSettings.mock.calls).toEqual([[7, ON]]);
+    expect(unsaved(world, engine)).toEqual({});
+
+    await engine.refresh();
+    expect(world.writeBookSettings).toHaveBeenCalledTimes(1);
+    expect(unsaved(world, engine)).toEqual({});
+  });
+
+  it('then follows the server, which turned it off since', async () => {
+    const world = from111(ON);
+    world.server.stories = [story(7, {}, OFF)];
+    const engine = world.start();
+    await engine.refresh();
+    expect(world.writeBookSettings.mock.calls).toEqual([
+      [7, ON],
+      [7, OFF],
+    ]);
+    expect(unsaved(world, engine)).toEqual({});
+  });
+
+  it('leaves it on for a story that is gone from the server: its chapters on TTC are numbered that way', async () => {
+    const world = from111(ON);
+    world.server.stories = [];
+    const engine = world.start();
+    await engine.refresh();
+    expect(engine.storyOf(7)).toBeUndefined();
+    expect(world.settingsFor(7).ttcUploader.skipShortChapters).toBe(true);
+  });
+
+  it('never writes over a value of the book: an unsaved edit stays one, also when 1.11 ran in between', async () => {
+    const world = from111(ON);
+    world.edit(7, {}, OFF);
+    const engine = world.start();
+    expect(world.writeBookSettings).not.toHaveBeenCalled();
+    await engine.refresh();
+    expect(world.writeBookSettings).not.toHaveBeenCalled();
+    expect(unsaved(world, engine)).toEqual(OFF);
+  });
+
+  it('gives off to the book of a story saved without the setting', async () => {
+    // `undefined` is left out of the JSON.
+    const world = from111({ skipShortChapters: undefined });
+    const engine = world.start();
+    expect(world.writeBookSettings.mock.calls).toEqual([[7, OFF]]);
+    expect(unsaved(world, engine)).toEqual({});
+    // An older server does not know it either.
+    await engine.refresh();
+    expect(world.writeBookSettings).toHaveBeenCalledTimes(1);
+    expect(unsaved(world, engine)).toEqual({});
+  });
+
+  it.each([
+    ['', true],
+    [', also when the server did not answer all the time', false],
+  ])('does not come back over overrides that were cleared here since%s', async (_name, answers) => {
+    const world = from111(ON);
+    if (!answers) world.overview.mockRejectedValue(network());
+    const first = world.start();
+    await first.refresh();
+    world.clearBook(7);
+    expect(unsaved(world, first)).toEqual(OFF);
+    first.stop();
+    world.writeBookSettings.mockClear();
+
+    const engine = world.start();
+    await engine.refresh();
+    expect(world.writeBookSettings).not.toHaveBeenCalled();
+    expect(unsaved(world, engine)).toEqual(OFF);
+  });
+
+  it('writes once, also when it starts again before the settings show it', () => {
+    const world = from111(ON);
+    world.writeBookSettings.mockImplementation(() => {});
+    const engine = world.start();
+    engine.stop();
+    engine.start();
+    expect(world.writeBookSettings).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -598,7 +706,7 @@ describe('BoardEngine: answers that come too late', () => {
   });
 
   it('writes and schedules nothing once stopped', async () => {
-    const world = makeWorld({ stories: [story(7)] });
+    const world = makeWorld({ stories: [story(7)], skipShortGiven: true });
     const late = deferred<{ stories: StoryView[]; accounts: AccountView[] }>();
     world.overview.mockReturnValueOnce(late.promise);
     const engine = world.start();

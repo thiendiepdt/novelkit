@@ -229,16 +229,16 @@ describe('alertsOf', () => {
 });
 
 describe('loadBoardState', () => {
-  const EMPTY = { stories: [], accounts: [], pushed: {}, alerted: [], maybeOnServer: [] };
+  const EMPTY = { stories: [], accounts: [], pushed: {}, alerted: [], maybeOnServer: [], skipShortGiven: false };
 
   it('gives back what was saved', () => {
-    const state = { stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'], maybeOnServer: [9] };
+    const state = { stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'], maybeOnServer: [9], skipShortGiven: true };
     expect(loadBoardState(JSON.stringify(state))).toEqual(state);
   });
 
-  it('reads a store of before `maybeOnServer`', () => {
+  it('reads a store of before `maybeOnServer` and `skipShortGiven`', () => {
     const state = { stories: [story()], accounts: [account()], pushed: { 7: 'abc' }, alerted: ['story:1'] };
-    expect(loadBoardState(JSON.stringify(state))).toEqual({ ...state, maybeOnServer: [] });
+    expect(loadBoardState(JSON.stringify(state))).toEqual({ ...state, maybeOnServer: [], skipShortGiven: false });
   });
 
   it.each([[null], ['not json'], ['null'], ['[]'], ['{"stories":5,"accounts":"x","pushed":[1],"alerted":{}}']])(
@@ -272,6 +272,7 @@ describe('loadBoardState', () => {
       pushed: { 7: 'abc' },
       alerted: ['story:1'],
       maybeOnServer: [9],
+      skipShortGiven: false,
     });
   });
 });

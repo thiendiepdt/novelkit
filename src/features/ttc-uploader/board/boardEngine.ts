@@ -73,6 +73,8 @@ export interface BoardDeps extends FolderDeps {
   client: BoardClient;
   /** TTC accounts logged in on this machine. */
   localAccounts(): Promise<TtcAccountInfo[]>;
+  /** The settings of the book itself say `skipShortChapters`, on or off; `settingsFor` would give the default. */
+  hasOwnSkipShort(bookId: number): boolean;
   writeBookSettings(bookId: number, patch: Partial<SharedSettings>): void;
   notify(title: string, body: string): void;
   /** setTimeout that returns its own cancel. */
@@ -157,6 +159,7 @@ export class BoardEngine {
   start() {
     if (this.started) return;
     this.started = true;
+    this.giveSkipShort();
     this.scheduleRefresh(0);
   }
 
@@ -352,6 +355,27 @@ export class BoardEngine {
       }
       this.setLists(this.state.stories.filter((s) => s.id !== id));
     });
+  }
+
+  /**
+   * App 1.11 saved `skipShortChapters` with the stories of the server, but did not know it and never
+   * wrote it to the settings of their books. A book without a value of its own takes the saved one,
+   * like every field of a story seen for the first time (`mirrorPatch`): else the default would
+   * look like an edit of this machine. Before the lists are asked for, and only once: a book without
+   * a value later on is one whose settings the user cleared.
+   */
+  private giveSkipShort() {
+    if (this.state.skipShortGiven) return;
+    this.state = { ...this.state, skipShortGiven: true };
+    const { stories } = this.state;
+    if (stories.length === 0) return; // Saved with the first lists.
+    for (const { ttcBookId, settings } of stories) {
+      if (!this.deps.hasOwnSkipShort(ttcBookId)) {
+        this.deps.writeBookSettings(ttcBookId, pickSettings(settings, ['skipShortChapters']));
+      }
+    }
+    // Not left to the next lists: the server may not answer in this run.
+    this.save();
   }
 
   private takeSettings({ ttcBookId, settings }: StoryView) {
