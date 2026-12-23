@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import { ResyncComparisonTable } from './ResyncComparisonTable';
 import type { ParsedChapter, TtcChapter } from '../types';
 
@@ -149,6 +149,33 @@ describe('ResyncComparisonTable', () => {
       // Showing them again does not jump to the changed chapter.
       show();
       expect(screen.getByText('Hiện 1–100 / 101')).toBeTruthy();
+    });
+
+    it('hiding does not scroll to the changed chapter again; a new comparison still does', () => {
+      vi.useFakeTimers();
+      try {
+        const scroll = vi.fn();
+        Element.prototype.scrollIntoView = scroll;
+        const afterDelay = () => act(() => void vi.advanceTimersByTime(500));
+        const changedAt = (n: number) => range(1, 100).map(i => local(i, i === n ? `Chương ${i} (sửa)` : `Chương ${i}`));
+        const skipped = [{ ...AUTHOR, after: 50 }];
+        localStorage.setItem('nk_ttc_show_skipped_short', 'true');
+
+        const { rerender } = render(table(skipped, changedAt(100), range(1, 100).map(remote)));
+        afterDelay();
+        expect(scroll).toHaveBeenCalledTimes(1);
+
+        // Chapter 100 is on the page hiding clamps to.
+        hide();
+        afterDelay();
+        expect(scroll).toHaveBeenCalledTimes(1);
+
+        rerender(table(skipped, changedAt(30), range(1, 100).map(remote)));
+        afterDelay();
+        expect(scroll).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('shows left-out rows when the folder has no other chapter', () => {

@@ -167,7 +167,12 @@ export function ChapterComparisonTable({
             <span>Đã bỏ {skipped.length} chương dưới {SHORT_CHAPTER_WORDS} chữ, không đăng lên TTC.</span>
             <button
               type="button"
-              onClick={() => setShowSkipped(shown => !shown)}
+              onClick={() => {
+                // Hiding can clamp the page onto the changed chapter: drop the jump, so that only
+                // the next comparison scrolls again.
+                setScrollTriggerId(0);
+                setShowSkipped(shown => !shown);
+              }}
               className="px-2 py-0.5 rounded border border-border-main bg-bg-hover text-text-secondary hover:text-text-primary cursor-pointer transition-colors whitespace-nowrap"
             >
               {showSkipped ? 'Ẩn chương đã bỏ' : 'Hiện chương đã bỏ'}
