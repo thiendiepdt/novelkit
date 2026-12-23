@@ -121,10 +121,10 @@ With the switch off nothing changes, byte for byte.
   `DEFAULT_STORY_SETTINGS`; `validateSettings` checks it is a boolean. It is in `SPLIT_FIELDS` of
   `worker/api/stories.ts` (parts recomputed when it changes) and of the web `SettingsForm.tsx`
   (asks first when chapters are already on TTC). The web settings form has a checkbox
-  "Bỏ chương dưới 500 chữ" next to "Tự động chia chương". "Already on TTC", for that question
-  here and in NovelKit's `BoardBookControls`, means a part of the story is on TTC
-  (`ttcLastChapter >= skipChapters + 1`), not `originalsOnTtc > 0`: a left-out first chapter
-  counts in `originalsOnTtc` before anything is posted.
+  "Bỏ chương dưới 500 chữ" next to "Tự động chia chương". "Already on TTC", for that question,
+  means a part of the story is on TTC (`ttcLastChapter >= skipChapters + 1`), not
+  `originalsOnTtc > 0`: a left-out first chapter counts in `originalsOnTtc` before anything is
+  posted. (NovelKit's `BoardBookControls` asks on every split change and needs no such check.)
 - **Plan**: `shared/split/parts.ts` gets `planSplit(originals, s): { parts: PartPlan[]; skipped: SkippedOriginal[] }`
   applying the rules; `planParts` returns its `parts`. `SkippedOriginal = { originalNo, title, wordCount, after }`.
   `shared/split/oracle.ts` (copy of NovelKit's `parseLocalChapters`) follows NovelKit's new code.
