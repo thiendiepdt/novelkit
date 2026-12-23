@@ -127,7 +127,7 @@ export const FIELD_LABELS: Record<keyof StorySettings, string> = {
   roundUp: 'Round Up',
   splitFromChapter: 'Từ chương',
   skipChapters: 'Bỏ qua',
-  skipShortChapters: 'Bỏ chương ngắn',
+  skipShortChapters: 'Bỏ chương dưới 500 chữ',
   chapterPrice: 'VIP',
   vipFromChapter: 'VIP từ chương',
   vipMinWords: 'VIP tối thiểu',
