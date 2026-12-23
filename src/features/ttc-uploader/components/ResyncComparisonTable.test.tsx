@@ -70,6 +70,21 @@ describe('ResyncComparisonTable', () => {
     expect(screen.getByText(/Hiện 1–100 \/ 150/)).toBeTruthy();
   });
 
+  it('goes to the first and the last page', () => {
+    render(
+      <ResyncComparisonTable localChapters={range(1, 546).map(i => local(i))} remoteChapters={range(1, 546).map(remote)} onAutoSelectMode={vi.fn()} />,
+    );
+    const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+    expect(button('Đầu').disabled).toBe(true);
+    fireEvent.click(button('Cuối'));
+    expect(screen.getByText('Hiện 501–546 / 546')).toBeTruthy();
+    expect(localTitles()[45]).toBe('Chương 546');
+    expect(button('Cuối').disabled).toBe(true);
+    fireEvent.click(button('Đầu'));
+    expect(screen.getByText('Hiện 1–100 / 546')).toBeTruthy();
+    expect(localTitles()[0]).toBe('Chương 1');
+  });
+
   it('passes the recommended range to the parent', () => {
     const onAutoSelectMode = vi.fn();
     render(

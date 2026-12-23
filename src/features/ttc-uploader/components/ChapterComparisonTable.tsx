@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Scale } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Scale } from 'lucide-react';
 import { usePersistentState } from '@/shared/hooks/usePersistentState';
 import { SHORT_CHAPTER_WORDS } from '../constants';
 import type { SkippedChapter } from '../types';
 import type { ChapterSyncAnalysis, ChapterSyncStatus, ComparableChapter } from '../utils/syncCompare';
 
 const ROWS_PER_PAGE = 100;
+
+const PAGE_BUTTON_CLASS =
+  'px-2 py-0.5 text-[11px] whitespace-nowrap rounded border border-border-main bg-bg-hover text-text-secondary hover:text-text-primary disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors';
 
 const STATUS_CLASS: Record<ChapterSyncStatus, string> = {
   match: 'bg-bg-hover text-text-dim border-border-main',
@@ -187,10 +190,13 @@ export function ChapterComparisonTable({
             Hiện {page * ROWS_PER_PAGE + 1}–{Math.min((page + 1) * ROWS_PER_PAGE, displayRows.length)} / {displayRows.length}
           </span>
           <div className="flex items-center gap-1">
+            <button onClick={() => setPage(0)} disabled={page === 0} className={PAGE_BUTTON_CLASS}>
+              <ChevronsLeft size={12} className="inline mr-0.5 -mt-0.5" /> Đầu
+            </button>
             <button
               onClick={() => setPage(p => Math.max(0, p - 1))}
               disabled={page === 0}
-              className="px-2 py-0.5 text-[11px] rounded border border-border-main bg-bg-hover text-text-secondary hover:text-text-primary disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
+              className={PAGE_BUTTON_CLASS}
             >
               <ChevronLeft size={12} className="inline mr-0.5 -mt-0.5" /> Trước
             </button>
@@ -200,9 +206,12 @@ export function ChapterComparisonTable({
             <button
               onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))}
               disabled={page >= totalPages - 1}
-              className="px-2 py-0.5 text-[11px] rounded border border-border-main bg-bg-hover text-text-secondary hover:text-text-primary disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
+              className={PAGE_BUTTON_CLASS}
             >
               Sau <ChevronRight size={12} className="inline ml-0.5 -mt-0.5" />
+            </button>
+            <button onClick={() => setPage(totalPages - 1)} disabled={page >= totalPages - 1} className={PAGE_BUTTON_CLASS}>
+              Cuối <ChevronsRight size={12} className="inline ml-0.5 -mt-0.5" />
             </button>
           </div>
         </div>
