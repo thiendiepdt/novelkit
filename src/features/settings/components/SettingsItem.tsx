@@ -10,7 +10,8 @@ export function SettingsItem({ label, description, children }: SettingsItemProps
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 hover:bg-bg-hover/30 rounded-xl transition-colors border border-transparent hover:border-border-main">
       <div className="flex-1">
-        <label className="text-sm font-medium text-text-primary block">{label}</label>
+        {/* Not a <label>: a click on the text would press the reset button that can be inside it. */}
+        <div className="text-sm font-medium text-text-primary">{label}</div>
         {description && (
           <span className="text-xs text-text-dim block mt-1">{description}</span>
         )}

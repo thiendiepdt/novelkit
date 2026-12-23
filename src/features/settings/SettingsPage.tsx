@@ -27,7 +27,7 @@ interface SettingsPanelProps {
  * Settings panel — the core UI, reusable as a modal overlay or route page.
  */
 export function SettingsPanel({ onClose, initialBookId, initialBookTitle, initialCategory }: SettingsPanelProps) {
-  const { globalSettings, updateGlobalSettings, resetGlobalSettings, bookSettings, updateBookSettings, clearBookSettings } = useSettingsContext();
+  const { globalSettings, updateGlobalSettings, resetGlobalSettings, bookSettings, updateBookSettings, clearBookSetting, clearBookSettings } = useSettingsContext();
 
   const activeAccount = useActiveTtcAccount();
   const { allBooks: books } = useTtcBooks(activeAccount);
@@ -79,10 +79,7 @@ export function SettingsPanel({ onClose, initialBookId, initialBookTitle, initia
 
   const clearOverride = (section: 'splitter' | 'ttcUploader', key: string) => {
     if (isGlobal) return;
-    const currentSectionOverrides = bookSettings[selectedBookId!]?.[section] as any || {};
-    const newOverrides = { ...currentSectionOverrides };
-    delete newOverrides[key];
-    updateBookSettings(selectedBookId!, section, newOverrides);
+    clearBookSetting(selectedBookId!, section, key as never);
   };
 
   const renderOverrideIndicator = (section: 'splitter' | 'ttcUploader', key: string) => {

@@ -11,6 +11,8 @@ interface SettingsContextValue {
 
   bookSettings: Record<number, PerBookSettings>;
   updateBookSettings: <K extends BookSettingsSection>(bookId: number, section: K, overrides: Partial<AppSettings[K]>) => void;
+  /** Takes one setting of a book back to the global value. */
+  clearBookSetting: <K extends BookSettingsSection>(bookId: number, section: K, key: keyof AppSettings[K]) => void;
   clearBookSettings: (bookId: number) => void;
 
   getSettingsForBook: (bookId?: number) => AppSettings;
@@ -47,6 +49,16 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
           }
         }
       };
+    });
+  }, [setBookSettings]);
+
+  const clearBookSetting = useCallback(<K extends BookSettingsSection>(bookId: number, section: K, key: keyof AppSettings[K]) => {
+    setBookSettings(prev => {
+      const current = prev[bookId]?.[section];
+      if (!current || !(key in current)) return prev;
+      const rest: Partial<AppSettings[K]> = { ...current };
+      delete rest[key];
+      return { ...prev, [bookId]: { ...prev[bookId], [section]: rest } };
     });
   }, [setBookSettings]);
 
@@ -106,10 +118,11 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       resetGlobalSettings,
       bookSettings,
       updateBookSettings,
+      clearBookSetting,
       clearBookSettings,
       getSettingsForBook: getSettingsForBookMerged,
     };
-  }, [globalSettings, updateGlobalSettings, resetGlobalSettings, bookSettings, updateBookSettings, clearBookSettings]);
+  }, [globalSettings, updateGlobalSettings, resetGlobalSettings, bookSettings, updateBookSettings, clearBookSetting, clearBookSettings]);
 
   return (
     <SettingsContext.Provider value={value}>
