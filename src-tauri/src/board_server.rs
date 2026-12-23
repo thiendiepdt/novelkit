@@ -640,6 +640,13 @@ pub async fn board_story_parts(api_key: String, story_id: i64) -> Result<Value, 
     read(&id_path(story_id, "/parts"), &key).await
 }
 
+/// The originals the server leaves out for being too short; an older server has no such route.
+#[tauri::command]
+pub async fn board_story_skipped(api_key: String, story_id: i64) -> Result<Value, BoardError> {
+    let key = resolve_key(&api_key)?;
+    read(&id_path(story_id, "/skipped"), &key).await
+}
+
 /// Give the server the cookie of a logged-in TTC account. Only the username comes from
 /// the frontend: the cookie is read here and goes nowhere else.
 #[tauri::command]

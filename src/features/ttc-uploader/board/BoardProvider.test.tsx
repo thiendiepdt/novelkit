@@ -28,6 +28,7 @@ const STORY = {
   status: 'running',
   lastError: null,
   crowded: false,
+  partsSkipped: 0,
   settings: {
     enableSplit: false,
     maxWords: 2000,
@@ -35,6 +36,7 @@ const STORY = {
     roundUp: true,
     splitFromChapter: 3,
     skipChapters: 4,
+    skipShortChapters: false,
     chapterPrice: 90,
     vipFromChapter: 60,
     vipMinWords: 1500,
@@ -141,6 +143,7 @@ describe('BoardProvider', () => {
           enableSplit: false,
           splitFromChapter: 3,
           skipChapters: 4,
+          skipShortChapters: false,
           chapterPrice: 90,
           vipFromChapter: 60,
           vipMinWords: 1500,

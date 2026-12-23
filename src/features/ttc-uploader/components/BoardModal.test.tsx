@@ -14,7 +14,7 @@ const HOUR = 3600_000;
 const story = (bookId: number, patch: Partial<StoryView> = {}): StoryView => ({
   id: bookId + 100, title: `Truyện ${bookId}`, ttcBookId: bookId, account: 'me', accountStatus: 'ok', status: 'running',
   settings: { initialBatch: 0, perTurn: 1, turnGapMinutes: 725, postWindows: '' } as StorySettings, nextTurnAt: Date.now() + HOUR, lastBoardPostAt: null, ttcLastChapter: 0,
-  originalsOnTtc: 10, originalsTotal: 40, partsTotal: 0, partsStale: false, lastError: null, failCount: 0, crowded: false, ...patch,
+  originalsOnTtc: 10, originalsTotal: 40, partsTotal: 0, partsStale: false, partsSkipped: 0, lastError: null, failCount: 0, crowded: false, ...patch,
 });
 const entry = (id: number, patch: Partial<HistoryEntry> = {}): HistoryEntry => ({
   id, storyId: 107, storyTitle: 'Truyện 7', at: Date.UTC(2026, 11, 12, 13, 15), kind: 'turn', from: 53, to: 54, ok: true, message: null, ...patch,

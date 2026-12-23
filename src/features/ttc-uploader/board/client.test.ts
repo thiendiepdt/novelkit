@@ -13,6 +13,7 @@ const DEFAULT_SETTINGS_FOR_TEST: StorySettings = {
   roundUp: false,
   splitFromChapter: 1,
   skipChapters: 0,
+  skipShortChapters: false,
   chapterPrice: 0,
   vipFromChapter: 51,
   vipMinWords: 1450,
@@ -59,6 +60,7 @@ describe('boardClient', () => {
     ['syncAccount', 'board_sync_account', () => boardClient.syncAccount('k:1', 'u'), { apiKey: 'k:1', username: 'u' }],
     ['history', 'board_history', () => boardClient.history('k:1'), { apiKey: 'k:1' }],
     ['storyParts', 'board_story_parts', () => boardClient.storyParts('k:1', 5), { apiKey: 'k:1', storyId: 5 }],
+    ['storySkipped', 'board_story_skipped', () => boardClient.storySkipped('k:1', 5), { apiKey: 'k:1', storyId: 5 }],
     [
       'setStoryGap',
       'board_set_story_gap',
@@ -114,6 +116,28 @@ describe('boardClient', () => {
     // A story that is not there is still a 404 about the story.
     invokeMock.mockRejectedValue({ status: 404, code: 'not_found', message: 'Không tìm thấy truyện' });
     expect(await boardClient.storyResync('k:1', 7, 3).catch((e) => e.code)).toBe('not_found');
+  });
+
+  it('gives the list of the chapters the server leaves out', async () => {
+    const list = [{ originalNo: 2, title: 'Lời tác giả', wordCount: 120, after: 1 }];
+    invokeMock.mockResolvedValue(list);
+    expect(await boardClient.storySkipped('k:1', 7)).toEqual(list);
+  });
+
+  it.each([
+    ['an unknown endpoint', { status: 404, code: 'not_found', message: 'Không tìm thấy endpoint' }],
+    ['a page that is not JSON', { status: 404, code: 'bad_response', message: 'Server nổi bảng trả dữ liệu không đọc được (HTTP 404).' }],
+  ])('has no list from an old server, for %s', async (_name, rust) => {
+    invokeMock.mockRejectedValue(rust);
+    expect(await boardClient.storySkipped('k:1', 7)).toBeNull();
+  });
+
+  it.each([
+    ['a story that is not there', { status: 404, code: 'not_found', message: 'Không tìm thấy truyện' }],
+    ['a server in trouble', { status: 500, code: 'internal', message: 'Lỗi server' }],
+  ])('keeps the other failures of the list, for %s', async (_name, rust) => {
+    invokeMock.mockRejectedValue(rust);
+    await expect(boardClient.storySkipped('k:1', 7)).rejects.toMatchObject(rust);
   });
 
   it('throws a BoardApiError built from the Rust error', async () => {

@@ -10,6 +10,7 @@ export const SHARED_FIELDS = [
   'roundUp',
   'splitFromChapter',
   'skipChapters',
+  'skipShortChapters',
   'chapterPrice',
   'vipFromChapter',
   'vipMinWords',
@@ -17,7 +18,7 @@ export const SHARED_FIELDS = [
 ] as const;
 
 /** The ones that decide how chapters are cut. */
-export const SPLIT_FIELDS = ['enableSplit', 'maxWords', 'minWords', 'roundUp', 'splitFromChapter', 'skipChapters'] as const;
+export const SPLIT_FIELDS = ['enableSplit', 'maxWords', 'minWords', 'roundUp', 'splitFromChapter', 'skipChapters', 'skipShortChapters'] as const;
 
 /** When and how many chapters the server posts. */
 export type Pace = Pick<StorySettings, 'initialBatch' | 'perTurn' | 'turnGapMinutes' | 'postWindows'>;
@@ -28,7 +29,7 @@ export type SplitSettings = Pick<StorySettings, (typeof SPLIT_FIELDS)[number]>;
 
 export function sharedFromApp(settings: AppSettings): SharedSettings {
   const { maxWords, minWords, roundUp } = settings.splitter;
-  const { enableSplit, splitFromChapter, skipChapters, chapterPrice, vipFromChapter, vipMinWords, unlockTimer } =
+  const { enableSplit, splitFromChapter, skipChapters, skipShortChapters, chapterPrice, vipFromChapter, vipMinWords, unlockTimer } =
     settings.ttcUploader;
   return {
     enableSplit,
@@ -37,6 +38,7 @@ export function sharedFromApp(settings: AppSettings): SharedSettings {
     roundUp,
     splitFromChapter,
     skipChapters,
+    skipShortChapters,
     chapterPrice,
     vipFromChapter,
     vipMinWords,
@@ -160,11 +162,20 @@ const isStory = (v: unknown): v is StoryView =>
 const isAccount = (v: unknown): v is AccountView => isObject(v) && typeof v.username === 'string';
 
 // What was saved by a version of the app, or comes from one of the server, that knew no schedule
-// yet. The others stay the same objects.
+// or no leaving out of short chapters yet. The others stay the same objects.
 export const completeStory = (story: StoryView): StoryView =>
-  story.crowded !== undefined && story.settings.postWindows !== undefined && story.settings.turnGapMinutes !== undefined
+  story.crowded !== undefined &&
+  story.partsSkipped !== undefined &&
+  story.settings.postWindows !== undefined &&
+  story.settings.turnGapMinutes !== undefined &&
+  story.settings.skipShortChapters !== undefined
     ? story
-    : { ...story, settings: { ...DEFAULT_PACE, ...story.settings }, crowded: story.crowded ?? false };
+    : {
+        ...story,
+        settings: { ...DEFAULT_PACE, ...story.settings, skipShortChapters: story.settings.skipShortChapters ?? false },
+        crowded: story.crowded ?? false,
+        partsSkipped: story.partsSkipped ?? 0,
+      };
 export const completeAccount = (account: AccountView): AccountView =>
   account.storyGapMinutes !== undefined ? account : { ...account, storyGapMinutes: STORY_GAP_DEFAULT_MINUTES };
 

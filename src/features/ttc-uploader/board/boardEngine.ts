@@ -20,7 +20,7 @@ import {
 import { describeBoardError, isRefusal, type BoardClient, type CreateStoryInput, type PushProgress } from './client';
 import { CookieSync } from './cookieSync';
 import { agreementOf, checkFolder, readFolder, type FolderCheck, type FolderDeps } from './folderCheck';
-import { BoardApiError, type AccountView, type HistoryEntry, type StoryPart, type StorySettings, type StoryView } from './types';
+import { BoardApiError, type AccountView, type HistoryEntry, type StoryPart, type StorySettings, type StorySkipped, type StoryView } from './types';
 
 export const BOARD_STORE_KEY = 'nk_ttc_board';
 /** The server is asked again this long after the last answer. */
@@ -219,6 +219,13 @@ export class BoardEngine {
     const { id } = this.storyOnServer(bookId);
     const key = this.keyInUse();
     return this.send(key, (client) => client.storyParts(key, id));
+  }
+
+  /** The originals the server leaves out (null: too old to tell). Like `parts`, changes nothing and waits for no command. */
+  async skipped(bookId: number): Promise<StorySkipped[] | null> {
+    const { id } = this.storyOnServer(bookId);
+    const key = this.keyInUse();
+    return this.send(key, (client) => client.storySkipped(key, id));
   }
 
   /** The latest posts of the server, all stories together, newest first. Waits for no command either. */

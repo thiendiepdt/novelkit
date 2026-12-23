@@ -1,5 +1,5 @@
 import { BoardApiError } from './types';
-import type { AccountView, HistoryEntry, Me, SourceMode, StoryPart, StorySettings, StoryView } from './types';
+import type { AccountView, HistoryEntry, Me, SourceMode, StoryPart, StorySettings, StorySkipped, StoryView } from './types';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
@@ -27,6 +27,16 @@ export const isRefusal = (e: unknown): e is BoardApiError =>
   e.status < 500 &&
   e.code !== 'network' &&
   e.code !== 'bad_response';
+
+/**
+ * An older server has no such endpoint: its "no such route" is not about the story. The server's router answers
+ * 404 not_found 'Không tìm thấy endpoint' (ttc-uploader worker/api/router.ts, the answer when no route matches); the
+ * /endpoint/ match relies on that wording.
+ */
+const isMissingEndpoint = (e: unknown) =>
+  e instanceof BoardApiError &&
+  e.status === 404 &&
+  (e.code === 'bad_response' || (e.code === 'not_found' && /endpoint/i.test(e.message)));
 
 async function call<T>(command: string, args: Record<string, unknown>): Promise<T> {
   try {
@@ -70,6 +80,15 @@ export const boardClient = {
   me: (apiKey: string) => call<Me>('board_me', { apiKey }),
   overview: (apiKey: string) => call<{ stories: StoryView[]; accounts: AccountView[] }>('board_overview', { apiKey }),
   storyParts: (apiKey: string, storyId: number) => call<StoryPart[]>('board_story_parts', { apiKey, storyId }),
+  /** The originals the server leaves out for being too short; null: the server is too old to tell. */
+  storySkipped: async (apiKey: string, storyId: number): Promise<StorySkipped[] | null> => {
+    try {
+      return await call<StorySkipped[]>('board_story_skipped', { apiKey, storyId });
+    } catch (e) {
+      if (isMissingEndpoint(e)) return null;
+      throw e;
+    }
+  },
   /** The latest posts of all the stories, newest first. */
   history: (apiKey: string) => call<HistoryEntry[]>('board_history', { apiKey }),
   syncAccount: (apiKey: string, username: string) => call<AccountView>('board_sync_account', { apiKey, username }),
@@ -87,10 +106,7 @@ export const boardClient = {
     try {
       return await call<StoryView>('board_story_resync', { apiKey, storyId, from });
     } catch (e) {
-      // An older server has no such endpoint: its "no such route" is not about the story. The server's router answers
-      // 404 not_found 'Không tìm thấy endpoint' (ttc-uploader worker/api/router.ts, the answer when no route matches); the /endpoint/
-      // match below relies on that wording.
-      if (e instanceof BoardApiError && e.status === 404 && (e.code === 'bad_response' || (e.code === 'not_found' && /endpoint/i.test(e.message)))) {
+      if (isMissingEndpoint(e)) {
         throw new BoardApiError(404, 'resync_unsupported', RESYNC_UNSUPPORTED);
       }
       throw e;
@@ -111,6 +127,7 @@ export const FIELD_LABELS: Record<keyof StorySettings, string> = {
   roundUp: 'Round Up',
   splitFromChapter: 'Từ chương',
   skipChapters: 'Bỏ qua',
+  skipShortChapters: 'Bỏ chương ngắn',
   chapterPrice: 'VIP',
   vipFromChapter: 'VIP từ chương',
   vipMinWords: 'VIP tối thiểu',

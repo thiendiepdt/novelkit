@@ -27,6 +27,7 @@ const SERVER: StorySettings = {
   roundUp: false,
   splitFromChapter: 1,
   skipChapters: 0,
+  skipShortChapters: false,
   chapterPrice: 0,
   vipFromChapter: 51,
   vipMinWords: 1450,
@@ -51,6 +52,7 @@ const story = (patch: Partial<StoryView> = {}, settings: Partial<StorySettings> 
   originalsTotal: 450,
   partsTotal: 700,
   partsStale: false,
+  partsSkipped: 0,
   lastError: null,
   failCount: 0,
   crowded: false,
@@ -937,6 +939,7 @@ describe('BoardBookControls: settings that are not saved', () => {
     ['roundUp', { roundUp: true }, {}],
     ['splitFromChapter', {}, { splitFromChapter: 2 }],
     ['skipChapters', {}, { skipChapters: 1 }],
+    ['skipShortChapters', {}, { skipShortChapters: true }],
   ])('asks for %s, next to a price as well', async (_field, splitter, ttcUploader) => {
     const world = open({ story: story({ originalsOnTtc: 0 }) });
     edit(splitter, { ...ttcUploader, chapterPrice: 90 });

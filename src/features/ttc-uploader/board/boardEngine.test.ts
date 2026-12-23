@@ -18,6 +18,7 @@ const SERVER: StorySettings = {
   roundUp: false,
   splitFromChapter: 1,
   skipChapters: 0,
+  skipShortChapters: false,
   chapterPrice: 0,
   vipFromChapter: 51,
   vipMinWords: 1450,
@@ -43,6 +44,7 @@ const story = (bookId: number, patch: Partial<StoryView> = {}, settings: Partial
   originalsTotal: 0,
   partsTotal: 0,
   partsStale: false,
+  partsSkipped: 0,
   lastError: null,
   failCount: 0,
   crowded: false,
@@ -83,7 +85,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** The ten fields a story shares with the app, as `writeBookSettings` gets them on first sight. */
+/** The fields a story shares with the app, as `writeBookSettings` gets them on first sight. */
 const shared = (settings: Partial<StorySettings> = {}) => {
   const all: Partial<StorySettings> = { ...SERVER, ...settings };
   delete all.initialBatch;
@@ -173,6 +175,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       return structuredClone(server.accounts.find((a) => a.username === username)!);
     }),
     storyParts: vi.fn<BoardClient['storyParts']>(async () => [{ index: 1, title: 'Chương 1', wordCount: 100 }]),
+    storySkipped: vi.fn<BoardClient['storySkipped']>(async () => [{ originalNo: 2, title: 'Lời tác giả', wordCount: 120, after: 1 }]),
     history: vi.fn<BoardClient['history']>(async () => []),
     createStory: vi.fn<BoardClient['createStory']>(async (_key, input) => {
       const made = story(input.ttcBookId, { title: input.title, account: input.account }, input.settings);
@@ -253,6 +256,7 @@ function makeWorld(saved: Partial<BoardState> | null = null) {
       syncAccount: (key, username) => world.syncAccount(key, username),
       setStoryGap: (key, username, minutes) => world.setStoryGap(key, username, minutes),
       storyParts: (key, id) => world.storyParts(key, id),
+      storySkipped: (key, id) => world.storySkipped(key, id),
       history: (key) => world.history(key),
       createStory: (key, input) => world.createStory(key, input),
       updateSettings: (key, id, settings) => world.updateSettings(key, id, settings),
@@ -1989,6 +1993,24 @@ describe('BoardEngine.parts', () => {
     world.key = 'other:key';
     late.resolve([]);
     await refused;
+  });
+});
+
+describe('BoardEngine.check and short chapters', () => {
+  it('reads the folder with the switch of the story on the server, not the one here', async () => {
+    const { world, engine } = await withStory({}, { skipShortChapters: true });
+    world.edit(7, {}, { skipShortChapters: false });
+    await engine.check(7, 'u');
+    expect(world.parser.manifestInfo.mock.calls[0][1]).toMatchObject({ skipShortChapters: true });
+  });
+});
+
+describe('BoardEngine.skipped', () => {
+  it('asks for the left-out chapters of the story by its id on the server', async () => {
+    const { world, engine } = await withStory();
+    expect(await engine.skipped(7)).toEqual([{ originalNo: 2, title: 'Lời tác giả', wordCount: 120, after: 1 }]);
+    expect(world.storySkipped.mock.calls).toEqual([['me:secret-key', 107]]);
+    await expect(engine.skipped(99)).rejects.toMatchObject({ code: 'not_on_server' });
   });
 });
 

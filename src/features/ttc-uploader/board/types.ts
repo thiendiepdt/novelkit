@@ -14,6 +14,8 @@ export interface StorySettings {
   roundUp: boolean;
   splitFromChapter: number;
   skipChapters: number;
+  /** Whole chapters under 500 words are not posted and take no chapter number. */
+  skipShortChapters: boolean;
   chapterPrice: number;
   vipFromChapter: number;
   vipMinWords: number;
@@ -66,6 +68,8 @@ export interface StoryView {
   originalsTotal: number;
   partsTotal: number;
   partsStale: boolean;
+  /** Originals left out for being too short, as of the last cut. */
+  partsSkipped: number;
   lastError: string | null;
   failCount: number;
   /** First chapter the server will post again at its next turn; null or missing (an older server): none asked. */
@@ -79,6 +83,15 @@ export interface StoryPart {
   index: number;
   title: string;
   wordCount: number;
+}
+
+/** An original the server leaves out for being too short (GET /api/stories/:id/skipped). */
+export interface StorySkipped {
+  originalNo: number;
+  title: string;
+  wordCount: number;
+  /** TTC number of the chapter posted just before it (`skipChapters` when there is none). */
+  after: number;
 }
 
 /** One post of the server to TTC (GET /api/history). */

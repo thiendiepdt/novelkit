@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import { DEFAULT_SETTINGS, type AppSettings } from '@/features/settings/types';
 import {
   SHARED_FIELDS,
+  SPLIT_FIELDS,
   alertsOf,
   bookSections,
+  completeStory,
   diffSettings,
   loadBoardState,
   mirrorPatch,
@@ -20,6 +22,7 @@ const SERVER: StorySettings = {
   roundUp: false,
   splitFromChapter: 1,
   skipChapters: 0,
+  skipShortChapters: false,
   chapterPrice: 0,
   vipFromChapter: 51,
   vipMinWords: 1450,
@@ -44,6 +47,7 @@ const story = (patch: Partial<StoryView> = {}, settings: Partial<StorySettings> 
   originalsTotal: 0,
   partsTotal: 0,
   partsStale: false,
+  partsSkipped: 0,
   lastError: null,
   failCount: 0,
   crowded: false,
@@ -73,6 +77,7 @@ describe('sharedFromApp and bookSections', () => {
         enableSplit: false,
         splitFromChapter: 3,
         skipChapters: 4,
+        skipShortChapters: true,
         chapterPrice: 5,
         vipFromChapter: 6,
         vipMinWords: 7,
@@ -87,6 +92,7 @@ describe('sharedFromApp and bookSections', () => {
       roundUp: true,
       splitFromChapter: 3,
       skipChapters: 4,
+      skipShortChapters: true,
       chapterPrice: 5,
       vipFromChapter: 6,
       vipMinWords: 7,
@@ -101,6 +107,42 @@ describe('sharedFromApp and bookSections', () => {
     const sections = bookSections({ minWords: 900 });
     expect(Object.keys(sections.splitter)).toEqual(['minWords']);
     expect(Object.keys(sections.ttcUploader)).toEqual([]);
+  });
+});
+
+describe('skipShortChapters', () => {
+  /** A story of an app or server that did not know the switch. */
+  const old = (): StoryView => {
+    const { partsSkipped: _count, settings, ...rest } = story();
+    const { skipShortChapters: _switch, ...older } = settings;
+    return { ...rest, settings: older } as StoryView;
+  };
+
+  it('is a setting shared with the server that decides how chapters are cut', () => {
+    expect(SHARED_FIELDS).toContain('skipShortChapters');
+    expect(SPLIT_FIELDS).toContain('skipShortChapters');
+  });
+
+  it('goes from the app to the server and back to its section', () => {
+    const app: AppSettings = { ...DEFAULT_SETTINGS, ttcUploader: { ...DEFAULT_SETTINGS.ttcUploader, skipShortChapters: true } };
+    expect(sharedFromApp(app).skipShortChapters).toBe(true);
+    expect(bookSections({ skipShortChapters: true }).ttcUploader).toEqual({ skipShortChapters: true });
+  });
+
+  it('is off, with nothing left out, for a story that knows neither', () => {
+    const complete = completeStory(old());
+    expect(complete.settings.skipShortChapters).toBe(false);
+    expect(complete.partsSkipped).toBe(0);
+  });
+
+  it('keeps the values that are there', () => {
+    const known = story({ partsSkipped: 3 }, { skipShortChapters: true });
+    expect(completeStory(known)).toBe(known);
+    expect(completeStory({ ...known, crowded: undefined } as unknown as StoryView)).toEqual(known);
+  });
+
+  it('does not make a story of an older server look edited', () => {
+    expect(diffSettings(completeStory(old()).settings, sharedFromApp(DEFAULT_SETTINGS))).not.toHaveProperty('skipShortChapters');
   });
 });
 
@@ -125,6 +167,7 @@ describe('mirrorPatch', () => {
       roundUp: false,
       splitFromChapter: 1,
       skipChapters: 0,
+      skipShortChapters: false,
       chapterPrice: 0,
       vipFromChapter: 51,
       vipMinWords: 1450,
