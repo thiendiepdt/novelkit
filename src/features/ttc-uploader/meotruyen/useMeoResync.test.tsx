@@ -8,13 +8,18 @@ import type { MeoGenre, MeoLink } from './types';
 
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+/** The options each folder was parsed with. */
+const parsedWith = vi.hoisted(() => [] as { skipShortChapters: boolean }[]);
 // jsdom has no Web Worker: parse on the test thread instead.
 vi.mock('../utils/chapterParser', async () => {
   const { parseLocalChapters } = await import('../utils/localChapters');
   return {
     createChapterParser: () => ({
       firstChapter: async () => null,
-      allChapters: async (...args: Parameters<typeof parseLocalChapters>) => parseLocalChapters(...args),
+      allChapters: async (...args: Parameters<typeof parseLocalChapters>) => {
+        parsedWith.push(args[1]);
+        return parseLocalChapters(...args);
+      },
       dispose: () => {},
     }),
   };
@@ -84,6 +89,7 @@ function setFolders(folders: Record<number, string>) {
 describe('useMeoResync', () => {
   beforeEach(() => {
     localStorage.clear();
+    parsedWith.length = 0;
     localStorage.setItem('nk_global_settings', JSON.stringify({ meoTruyen: { token: 'mtk_test' } }));
     setFolders({ 1: '/books/a', 2: '/books/b', 3: '/books/c' });
     openReplies = {};
@@ -144,6 +150,16 @@ describe('useMeoResync', () => {
     expect(saveLink).toHaveBeenCalledWith(1, expect.objectContaining({ bookId: 101, slug: 's101', genres: ['co-dai', 'ngot-ngao'], editorNote: 'Hay.', chapters: 3 }));
     expect(saveLink.mock.calls[0][1].at).toBeGreaterThan(1);
     expect(result.current.running).toBe(false);
+  });
+
+  it('keeps every chapter of a book that leaves short ones out on TTC', async () => {
+    localStorage.setItem('nk_book_settings', JSON.stringify({ 1: { ttcUploader: { folderPath: '/books/a', enableSplit: false, skipShortChapters: true } } }));
+    const { result } = render();
+    act(() => result.current.toggle(1));
+    await act(() => result.current.run());
+
+    expect(parsedWith.map((o) => o.skipShortChapters)).toEqual([false]);
+    expect(result.current.states[1]).toMatchObject({ kind: 'done', chapters: 3 });
   });
 
   it('skips what would need a question, reports errors, and goes on with the next story', async () => {

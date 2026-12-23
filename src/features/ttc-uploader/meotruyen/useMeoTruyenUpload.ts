@@ -30,7 +30,8 @@ export function useMeoTruyenUpload(story: TtcStory, link: MeoLink | undefined, o
   const ai = globalSettings.ai;
   const folder = bookSettings[story.id]?.ttcUploader?.folderPath || '';
   // The folder is read once per opening, with the split settings of that moment.
-  const parseOpts = useRef(parseOptionsFromSettings(getSettingsForBook(story.id)));
+  // The 500-word rule is TTC's; Mèo Truyện keeps every chapter.
+  const parseOpts = useRef({ ...parseOptionsFromSettings(getSettingsForBook(story.id)), skipShortChapters: false });
 
   const [genres, setGenres] = useState<Load<MeoGenre[]>>({ state: 'loading' });
   const [chapters, setChapters] = useState<Load<ParsedChapter[]>>(

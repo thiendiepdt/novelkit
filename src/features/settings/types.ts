@@ -24,6 +24,8 @@ export interface TtcUploaderSettings {
   /** Chapters (web number, skipChapters included) before this are uploaded free */
   vipFromChapter: number;
   skipChapters: number;
+  /** Leave whole chapters under SHORT_CHAPTER_WORDS out of what goes to TTC; the next ones move up a number. */
+  skipShortChapters: boolean;
 }
 
 /** `gemini` = Google's Gemini API; `openai` = OpenAI or any OpenAI-compatible hub (chat/completions). */
@@ -117,6 +119,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     vipMinWords: 1450,
     vipFromChapter: 51,
     skipChapters: 0,
+    skipShortChapters: false,
   },
   ai: {
     engine: 'api',

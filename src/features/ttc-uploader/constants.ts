@@ -26,6 +26,10 @@ export const LENGTH_OPTIONS: { value: 'Truyện dài' | 'Truyện ngắn'; label
   { value: 'Truyện ngắn', label: 'Truyện ngắn' },
 ];
 
+// ─── Short chapters ────────────────────────────────────────
+/** TTC refuses chapters under this many words. */
+export const SHORT_CHAPTER_WORDS = 500;
+
 // ─── Pagination defaults ───────────────────────────────────
 export const DEFAULT_BOOKS_LIMIT = 12;
 export const DEFAULT_CHAPTERS_LIMIT = 16;

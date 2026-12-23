@@ -8,13 +8,18 @@ import type { MeoGenre, MeoLink } from './types';
 
 const invokeMock = vi.fn();
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }));
+/** The options each folder was parsed with. */
+const parsedWith = vi.hoisted(() => [] as { skipShortChapters: boolean }[]);
 // jsdom has no Web Worker: parse on the test thread instead.
 vi.mock('../utils/chapterParser', async () => {
   const { parseLocalChapters } = await import('../utils/localChapters');
   return {
     createChapterParser: () => ({
       firstChapter: async () => null,
-      allChapters: async (...args: Parameters<typeof parseLocalChapters>) => parseLocalChapters(...args),
+      allChapters: async (...args: Parameters<typeof parseLocalChapters>) => {
+        parsedWith.push(args[1]);
+        return parseLocalChapters(...args);
+      },
       dispose: () => {},
     }),
   };
@@ -72,6 +77,7 @@ const wrapper = ({ children }: { children: ReactNode }) => <SettingsProvider>{ch
 describe('useMeoTruyenUpload', () => {
   beforeEach(() => {
     localStorage.clear();
+    parsedWith.length = 0;
     localStorage.setItem(
       'nk_global_settings',
       JSON.stringify({ ai: { provider: 'gemini', gemini: { apiKey: 'k', model: 'm', baseUrl: '' } }, meoTruyen: { token: 'mtk_test' } }),
@@ -214,6 +220,15 @@ describe('useMeoTruyenUpload', () => {
     expect(result.current.source).toEqual({ state: 'error', message: 'HTTP 503' });
     expect(calls('ai_generate_json')[0].request.user).not.toContain('Nhãn gốc');
     expect(result.current.picks.genres).toEqual(['co-dai', 'song-lai-trung-sinh']);
+  });
+
+  it('keeps every chapter of a book that leaves short ones out on TTC', async () => {
+    localStorage.setItem('nk_book_settings', JSON.stringify({ 31001: { ttcUploader: { folderPath: '/books/1', enableSplit: false, skipShortChapters: true } } }));
+    const { result } = renderHook(() => useMeoTruyenUpload(STORY, undefined, vi.fn()), { wrapper });
+    await waitFor(() => expect(result.current.canSend).toBe(true));
+
+    expect(parsedWith.map((o) => o.skipShortChapters)).toEqual([false]);
+    expect(result.current.chapters).toMatchObject({ state: 'ok', value: { length: 2 } });
   });
 
   it('cannot send a story without a folder', async () => {

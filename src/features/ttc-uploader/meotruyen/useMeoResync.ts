@@ -186,7 +186,8 @@ export function useMeoResync(books: readonly TtcStory[], links: Readonly<Record<
           token,
           known,
           folder: bookSettings[story.id]?.ttcUploader?.folderPath || '',
-          opts: parseOptionsFromSettings(getSettingsForBook(story.id)),
+          // The 500-word rule is TTC's; Mèo Truyện keeps every chapter.
+          opts: { ...parseOptionsFromSettings(getSettingsForBook(story.id)), skipShortChapters: false },
           parser,
           stopped,
           onState: setState,

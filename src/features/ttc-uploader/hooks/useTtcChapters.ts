@@ -60,7 +60,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
 
   // Chapter Splitter Settings
   const { maxWords, minWords, roundUp } = settings.splitter;
-  const { enableSplit, splitFromChapter, uploadDelayMs: delayMs, localSortMode, fileFirstLineTitle, folderPath, chapterPrice, unlockTimer, vipMinWords, vipFromChapter, skipChapters } = settings.ttcUploader;
+  const { enableSplit, splitFromChapter, uploadDelayMs: delayMs, localSortMode, fileFirstLineTitle, folderPath, chapterPrice, unlockTimer, vipMinWords, vipFromChapter, skipChapters, skipShortChapters } = settings.ttcUploader;
 
   const setEnableSplit = useCallback((v: boolean) => updateSettings('ttcUploader', { enableSplit: v }), [updateSettings]);
   const setSplitFromChapter = useCallback((v: number) => updateSettings('ttcUploader', { splitFromChapter: v }), [updateSettings]);
@@ -208,7 +208,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
     
     debounceTimerRef.current = setTimeout(() => {
       const parsedChapters = parseLocalChapters(folderFiles, {
-        enableSplit, maxWords, minWords, roundUp, splitFromChapter, localSortMode, fileFirstLineTitle, skipChapters,
+        enableSplit, maxWords, minWords, roundUp, splitFromChapter, localSortMode, fileFirstLineTitle, skipChapters, skipShortChapters,
       });
 
       setChapters(parsedChapters);
@@ -220,7 +220,7 @@ export function useTtcChapters(selectedBook: TtcStory | null, account?: string |
     }, 400);
 
     return () => clearTimeout(debounceTimerRef.current);
-  }, [folderFiles, reloadCounter, maxWords, minWords, roundUp, enableSplit, splitFromChapter, localSortMode, fileFirstLineTitle, skipChapters]);
+  }, [folderFiles, reloadCounter, maxWords, minWords, roundUp, enableSplit, splitFromChapter, localSortMode, fileFirstLineTitle, skipChapters, skipShortChapters]);
 
   // Start chapter upload
   const handleUpload = useCallback(async () => {

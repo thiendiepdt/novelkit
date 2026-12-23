@@ -13,6 +13,7 @@ const OPTS: LocalParseOptions = {
   localSortMode: 'name',
   fileFirstLineTitle: false,
   skipChapters: 0,
+  skipShortChapters: false,
 };
 
 const body = (w: string, paragraphs: number) =>

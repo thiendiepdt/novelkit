@@ -74,6 +74,15 @@ export interface ParsedChapter {
   price?: number;
 }
 
+/** A whole chapter left out by "Bỏ chương dưới 500 chữ": not posted, no TTC number. */
+export interface SkippedChapter {
+  title: string;
+  word_count: number;
+  file_name: string;
+  /** TTC number of the posted chapter just before it (skipChapters when none). */
+  after: number;
+}
+
 // ─── Upload Types ──────────────────────────────────────────
 
 export interface UploadOptions {

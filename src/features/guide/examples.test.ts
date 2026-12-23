@@ -13,7 +13,7 @@ describe('the numbers of the pictures are what the app does', () => {
     const text = ['Chương 1: Tên', ...Array(total / 100).fill(paragraph)].join('\n\n');
     const chapters = parseLocalChapters([{ name: '1.txt', text }], {
       enableSplit: true, maxWords: MAX_WORDS, minWords: MIN_WORDS, roundUp: false, splitFromChapter: 1,
-      localSortMode: 'name', fileFirstLineTitle: false, skipChapters: 0,
+      localSortMode: 'name', fileFirstLineTitle: false, skipChapters: 0, skipShortChapters: false,
     });
     // The title counts for a few words.
     expect(chapters.map((c) => Math.floor(c.word_count / 100) * 100)).toEqual(parts);
@@ -27,7 +27,7 @@ describe('the numbers of the pictures are what the app does', () => {
     const read = (localSortMode: 'name' | 'file') =>
       parseLocalChapters(files.map((f) => ({ name: f.name, text: `${f.chapter}\n\nNội dung.` })), {
         enableSplit: false, maxWords: MAX_WORDS, minWords: MIN_WORDS, roundUp: false, splitFromChapter: 1,
-        localSortMode, fileFirstLineTitle: false, skipChapters: 0,
+        localSortMode, fileFirstLineTitle: false, skipChapters: 0, skipShortChapters: false,
       }).map((c) => c.title);
     expect(read('name')).toEqual(byName);
     expect(read('file')).toEqual(byFile);
