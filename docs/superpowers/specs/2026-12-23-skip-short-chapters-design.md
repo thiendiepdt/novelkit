@@ -81,8 +81,9 @@ With the switch off nothing changes, byte for byte.
 ## Decided: NovelKit
 
 - **Setting**: `AppSettings.ttcUploader.skipShortChapters: boolean`, default `false`, per book
-  like `skipChapters` (`PerBookSettings`, the override indicator in Settings → TTC Uploader). It is
-  in `LocalParseOptions` and `parseOptionsFromSettings`.
+  like `skipChapters` (`PerBookSettings`). In Settings → TTC Uploader it is offered for a book, never
+  in the global settings: on for every book, it would renumber the ones whose short chapters are
+  already on TTC. It is in `LocalParseOptions` and `parseOptionsFromSettings`.
 - **Parse**: new `parseLocalFolder(files, opts): { chapters: ParsedChapter[]; skipped: SkippedChapter[] }`
   in `utils/localChapters.ts`; `parseLocalChapters` returns its `chapters`, so every caller is
   unchanged. `SkippedChapter = { title, word_count, file_name, after }`, where `after` is the TTC

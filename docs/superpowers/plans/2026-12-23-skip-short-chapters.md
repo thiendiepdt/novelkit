@@ -28,7 +28,7 @@ Paths below are relative to the repo named in the task title.
 - `GET /api/stories/:id/parts` response unchanged.
 - UI copy, verbatim: checkbox "Bỏ chương dưới 500 chữ"; tooltip "TTC không nhận chương dưới 500 chữ. Chương dưới 500 chữ (thường là lời tác giả) không được đăng, các chương sau lùi số. Phần cuối của chương bị chia mà dưới 500 chữ thì gộp vào phần trước."; count "(240 chương, bỏ 3 chương ngắn)"; summary "bỏ chương < 500 chữ"; notice "Đã bỏ 3 chương dưới 500 chữ, không đăng lên TTC."; buttons "Hiện chương đã bỏ" / "Ẩn chương đã bỏ"; verdict "Bỏ · dưới 500 chữ"; web line " · bỏ 3 chương dưới 500 chữ".
 - Tests of ttc-uploader run from PowerShell with the capital-D path (`Set-Location D:\Work\projects\ttc-uploader`), not Git Bash. Run heavy suites one at a time (C: is tight on space).
-- Commit messages: Vietnamese, the repos' style (`feat(server): …`, `feat(ttc): …`, `test: …`), ending with the line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Commit by path.
+- Commit messages: Vietnamese, the repos' style (`feat(server): …`, `feat(ttc): …`, `test: …`), ending with the line `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Commit by path.
 
 ## Review Focus
 
@@ -77,11 +77,11 @@ Paths below are relative to the repo named in the task title.
   Run: `Set-Location D:\Work\projects\ttc-uploader; npx vitest run --config vitest.config.ts shared/split/parts.test.ts shared/settings.test.ts`
   Expected: FAIL (`planSplit` is not exported; `skipShortChapters` undefined).
 
-- [ ] **Step 3: Implement.** Add the constant, the type fields and default. In `validateSettings` the boolean loop covers `['enableSplit', 'roundUp', 'skipShortChapters']`. In `splitRanges` the merge uses `const min = s.skipShortChapters ? Math.max(s.minWords, SHORT_CHAPTER_WORDS) : s.minWords` in place of `s.minWords`. `planSplit` is today's `planParts` loop, except: an original whose `ranges.length === 1` and whose `partWordCount < SHORT_CHAPTER_WORDS`, with the switch on, goes to `skipped` with `after: index - 1` and does not advance `index`. Update `planParts`' and `PartPlan.index`'s doc comments to mention the skip.
+- [ ] **Step 3: Implement.** Add the constant, the type fields and default. In `validateSettings` the boolean loop covers `['enableSplit', 'roundUp', 'skipShortChapters']`. In `splitRanges` the merge uses `const min = s.skipShortChapters ? Math.max(s.minWords, SHORT_CHAPTER_WORDS) : s.minWords` in place of `s.minWords`. `planSplit` is today's `planParts` loop, except: an original whose `ranges.length === 1` and whose `partWordCount < SHORT_CHAPTER_WORDS`, with the switch on, goes to `skipped` with `after: index - 1` and does not advance `index`. Update the doc comments of `planParts`, `PartPlan.index` and `firstPartIndex` (which says every original gives at least one part: no longer true with the switch on).
 
 - [ ] **Step 4: Run to verify they pass**
-  Run: same command, then `npx vitest run --config vitest.config.ts shared` (whole shared suite, existing tests must stay green; the equivalence test still uses its own copy and stays green).
-  Expected: PASS.
+  Run: same command, then `npx vitest run --config vitest.config.ts shared` (whole shared suite, existing tests must stay green; the equivalence test still uses its own copy and stays green), then `npx tsc -b`.
+  Expected: PASS, no type errors. If `src/pages/SettingsForm.tsx` now errors because `NumField` is `Exclude<keyof StorySettings, …>`, add `'skipShortChapters'` to that exclusion (type only; the checkbox is Task 6) and commit the file too.
 
 - [ ] **Step 5: Commit**
   `git add -- shared/constants.ts shared/types.ts shared/settings.ts shared/split/parts.ts shared/split/parts.test.ts shared/settings.test.ts` then `git commit -m "feat(server): planSplit bỏ chương nguyên dưới 500 chữ khi bật skipShortChapters" -- <same paths>`.
@@ -92,7 +92,8 @@ Paths below are relative to the repo named in the task title.
 
 **Files:**
 - Modify: `src/features/settings/types.ts`, `src/features/ttc-uploader/constants.ts`, `src/features/ttc-uploader/types.ts`, `src/features/ttc-uploader/utils/localChapters.ts`, `src/features/ttc-uploader/meotruyen/useMeoResync.ts`, `src/features/ttc-uploader/meotruyen/useMeoTruyenUpload.ts`
-- Test: `src/features/ttc-uploader/utils/localChapters.test.ts`, `src/features/ttc-uploader/meotruyen/useMeoTruyenUpload.test.tsx`
+- Modify (type only): `src/features/ttc-uploader/hooks/useTtcChapters.ts` passes `skipShortChapters: settings.ttcUploader.skipShortChapters` to `parseLocalChapters` and lists it in the effect's deps (the rest of the hook is Task 8)
+- Test: `src/features/ttc-uploader/utils/localChapters.test.ts`, `src/features/ttc-uploader/meotruyen/useMeoTruyenUpload.test.tsx`, `src/features/ttc-uploader/meotruyen/useMeoResync.test.tsx`
 
 **Interfaces:**
 - Produces:
@@ -122,10 +123,10 @@ Paths below are relative to the repo named in the task title.
   - `'merges a short last part at 500 even when Min is lower'`: `{ ...ON, enableSplit: true, maxWords: 1000, minWords: 300 }`, one chapter with paragraphs of 900, 900, 300 words (each `words(n)` joined by `\n\n`) → 2 parts; under `{ ...OPTS, enableSplit: true, maxWords: 1000, minWords: 300 }` → 3 parts.
   - `'never leaves out a part of a split chapter'`: paragraphs 200, 900, 900 with the same split settings and `ON` → 3 parts, `skipped` `[]`.
   - `'changes nothing with the switch off'`: for the first test's files, `parseLocalFolder(files, OPTS)` gives `{ chapters: parseLocalChapters(files, OPTS), skipped: [] }` with 3 chapters.
-  In `useMeoTruyenUpload.test.tsx`: with the book's `skipShortChapters: true`, the options the folder is parsed with (as the file's existing tests observe the parser) have `skipShortChapters: false`.
+  In `useMeoTruyenUpload.test.tsx` and `useMeoResync.test.tsx`: with the book's `skipShortChapters: true`, the options the folder is parsed with (as each file's existing tests observe the parser) have `skipShortChapters: false`.
 
 - [ ] **Step 2: Run to verify they fail**
-  Run: `Set-Location D:\Work\projects\novelkit; npx vitest run src/features/ttc-uploader/utils/localChapters.test.ts src/features/ttc-uploader/meotruyen/useMeoTruyenUpload.test.tsx`
+  Run: `Set-Location D:\Work\projects\novelkit; npx vitest run src/features/ttc-uploader/utils/localChapters.test.ts src/features/ttc-uploader/meotruyen`
   Expected: FAIL (`parseLocalFolder` not exported).
 
 - [ ] **Step 3: Implement `parseLocalFolder`.** Keep today's two branches and title rules byte for byte. Pass the splitter `opts.enableSplit ? (opts.skipShortChapters ? Math.max(opts.minWords, SHORT_CHAPTER_WORDS) : opts.minWords) : 0`. Build `groups: ParsedChapter[][]` (one per source chapter, in final order: consecutive `sourceChapters` in file order, or the sorted groups in `name` mode). Then:
@@ -146,7 +147,7 @@ Paths below are relative to the repo named in the task title.
 
 - [ ] **Step 4: Run to verify they pass**
   Run: same command, then `npx vitest run src/features/ttc-uploader` and `npx tsc -b`.
-  Expected: PASS, no type errors (fix any `LocalParseOptions` literal tsc flags by adding `skipShortChapters: false`).
+  Expected: PASS, no type errors (in tests, fix any `LocalParseOptions` or `TtcUploaderSettings` literal tsc flags by adding `skipShortChapters: false`).
 
 - [ ] **Step 5: Commit**
   `git commit -m "feat(ttc): bỏ chương nguyên dưới 500 chữ khi đọc folder (parseLocalFolder)" -- <the files above>`.
@@ -219,7 +220,7 @@ Paths below are relative to the repo named in the task title.
 
 **Files:**
 - Create: `migrations/0007_parts_skipped.sql`
-- Modify: `worker/repo/parts.ts` (`savePlan`), `worker/engine/rebuild.ts`, `worker/repo/stories.ts`, `shared/types.ts` (`StoryView`), `worker/api/stories.ts`, `README.md`
+- Modify: `worker/repo/parts.ts` (`savePlan`), `worker/engine/rebuild.ts`, `worker/repo/stories.ts`, `shared/types.ts` (`StoryView`), `worker/api/stories.ts`, `worker/repo/catalog.ts` (comment), `README.md`
 - Test: `worker/api/stories.test.ts`
 
 **Interfaces:**
@@ -237,7 +238,7 @@ Paths below are relative to the repo named in the task title.
   Run: `npm run test:worker -- worker/api/stories.test.ts`
   Expected: FAIL (route missing, field missing).
 
-- [ ] **Step 3: Implement.** Migration: `ALTER TABLE stories ADD COLUMN parts_skipped INTEGER NOT NULL DEFAULT 0;` with a one-line Vietnamese comment. `savePlan` writes `parts_skipped = originalsTotal - new Set(parts.map(p => p.originalNo)).size` in its existing UPDATE (signature unchanged). `rebuildParts` and `currentParts` call `planSplit(...).parts`; `currentSkipped` reads `readOriginalMetrics` and returns `planSplit(...).skipped` (`[]` when the story is gone). `StoryRow`/`SELECT`/`toView` carry `partsSkipped` (kept at its saved value while stale). Add `'skipShortChapters'` to `SPLIT_FIELDS` in `worker/api/stories.ts`; register the route like `/parts`. README: API table row `GET | /api/stories/<id>/skipped | người đăng | các chương gốc bị bỏ vì dưới 500 chữ theo cài đặt hiện tại: [{ originalNo, title, wordCount, after }] (after là số chương TTC của phần đăng ngay trước)`, and in "Dùng từ NovelKit" one sentence: "Bật "Bỏ chương dưới 500 chữ" thì chương nguyên dưới 500 chữ không được đăng, các chương sau lùi số."
+- [ ] **Step 3: Implement.** Migration: `ALTER TABLE stories ADD COLUMN parts_skipped INTEGER NOT NULL DEFAULT 0;` with a one-line Vietnamese comment. `savePlan` writes `parts_skipped = originalsTotal - new Set(parts.map(p => p.originalNo)).size` in its existing UPDATE (signature unchanged). `rebuildParts` and `currentParts` keep calling `planParts`; `currentSkipped` reads `readOriginalMetrics` and returns `planSplit(...).skipped` (`[]` when the story is gone). `StoryRow`/`SELECT`/`toView` carry `partsSkipped` (kept at its saved value while stale). Add `'skipShortChapters'` to `SPLIT_FIELDS` in `worker/api/stories.ts`; register the route like `/parts`. In `worker/repo/catalog.ts` correct the comment of `firstChapterNo` that says every original gives at least one part (code unchanged). README: API table row `GET | /api/stories/<id>/skipped | người đăng | các chương gốc bị bỏ vì dưới 500 chữ theo cài đặt hiện tại: [{ originalNo, title, wordCount, after }] (after là số chương TTC của phần đăng ngay trước)`, and in "Dùng từ NovelKit" one sentence: "Bật "Bỏ chương dưới 500 chữ" thì chương nguyên dưới 500 chữ không được đăng, các chương sau lùi số."
 
 - [ ] **Step 4: Run to verify they pass**
   Run: `npm run test:worker -- worker/api/stories.test.ts`, then `npm run test:worker` (whole suite once), then `npx tsc -b`.
@@ -299,14 +300,14 @@ Paths below are relative to the repo named in the task title.
   Rust: `#[tauri::command] pub async fn board_story_skipped(api_key: String, story_id: i64) -> Result<Value, BoardError>` reading `id_path(story_id, "/skipped")`, registered after `board_story_parts`.
 
 - [ ] **Step 1: Write the failing tests.**
-  `boardState.test.ts`: `SHARED_FIELDS` and `SPLIT_FIELDS` contain `'skipShortChapters'`; `sharedFromApp` of settings with `ttcUploader.skipShortChapters: true` has `skipShortChapters: true`; `bookSections({ skipShortChapters: true }).ttcUploader` equals `{ skipShortChapters: true }`; `diffSettings` of a server story whose `settings` lack `skipShortChapters` against `sharedFromApp(DEFAULT_SETTINGS)` has no `skipShortChapters` key.
+  `boardState.test.ts`: `SHARED_FIELDS` and `SPLIT_FIELDS` contain `'skipShortChapters'`; `sharedFromApp` of settings with `ttcUploader.skipShortChapters: true` has `skipShortChapters: true`; `bookSections({ skipShortChapters: true }).ttcUploader` equals `{ skipShortChapters: true }`; `completeStory` of a story whose `settings` lack `skipShortChapters` and which lacks `partsSkipped` gives `false` and `0`, keeps the values that are there, and returns the same object when nothing is missing; `diffSettings(completeStory(<that story>).settings, sharedFromApp(DEFAULT_SETTINGS))` has no `skipShortChapters` key.
   `client.test.ts` (with the file's command mock): `storySkipped` resolves the list; a 404 `not_found` "Không tìm thấy endpoint" resolves `null`; another error rejects.
 
 - [ ] **Step 2: Run to verify they fail**
   Run: `npx vitest run src/features/ttc-uploader/board/boardState.test.ts src/features/ttc-uploader/board/client.test.ts`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Add the fields and type; `'skipShortChapters'` in `SHARED_FIELDS`, `SPLIT_FIELDS`, `sharedFromApp`; `FIELD_LABELS.skipShortChapters = 'Bỏ chương ngắn'`. `diffSettings` treats a missing `base.skipShortChapters` as `false` (and no other field), with a comment: a server from before the field sends none. Client and engine methods as in Interfaces; the 404 test reuses the condition `storyResync` uses (factor it into one helper). Rust command as in Interfaces.
+- [ ] **Step 3: Implement.** Add the fields and type; `'skipShortChapters'` in `SHARED_FIELDS`, `SPLIT_FIELDS`, `sharedFromApp`; `FIELD_LABELS.skipShortChapters = 'Bỏ chương ngắn'`. `completeStory` (the one place that fills in what an older app or server did not know) also fills `settings.skipShortChapters: false` and `partsSkipped: 0`; `diffSettings` is unchanged. Client and engine methods as in Interfaces; the 404 test reuses the condition `storyResync` uses (factor it into one helper). Rust command as in Interfaces.
 
 - [ ] **Step 4: Run to verify they pass**
   Run: same vitest command, `npx vitest run src/features/ttc-uploader`, `npx tsc -b`, `cargo check --manifest-path D:\Work\projects\novelkit\src-tauri\Cargo.toml`.
@@ -320,7 +321,8 @@ Paths below are relative to the repo named in the task title.
 ### Task 8 (NovelKit): toolbar switch, count, hook wiring, guide
 
 **Files:**
-- Modify: `src/features/ttc-uploader/hooks/useTtcChapters.ts`, `src/features/ttc-uploader/components/UploadToolbar.tsx`, `src/features/ttc-uploader/TtcUploaderPage.tsx`, `src/features/guide/topics/SplitVipTopic.tsx`
+- Modify: `src/features/ttc-uploader/hooks/useTtcChapters.ts`, `src/features/ttc-uploader/components/UploadToolbar.tsx`, `src/features/ttc-uploader/TtcUploaderPage.tsx`, `src/features/settings/SettingsPage.tsx`, `src/features/guide/topics/SplitVipTopic.tsx`
+- Create: `src/features/settings/SettingsPage.test.tsx`
 - Test: `src/features/ttc-uploader/components/UploadToolbar.test.tsx`
 
 **Interfaces:**
@@ -332,15 +334,16 @@ Paths below are relative to the repo named in the task title.
   - `'counts the chapters left out'`: `skippedCount: 3` → text "(1 chương, bỏ 3 chương ngắn)".
   - `'counts left-out chapters when none is left'`: `chapters: [], skippedCount: 2` → "(0 chương, bỏ 2 chương ngắn)" and no "không thấy tiêu đề".
   - `'shows the switch in the collapsed summary'`: following the file's existing collapsed-summary test, `skipShortChapters: true` → the summary contains "bỏ chương < 500 chữ".
+  In the new `SettingsPage.test.tsx` (render with the real settings context, as other settings tests do): `'offers Bỏ chương dưới 500 chữ for a book only'`: a book's settings show the item "Bỏ chương dưới 500 chữ" and toggling it stores `ttcUploader.skipShortChapters: true` for that book; the global settings do not show it.
 
 - [ ] **Step 2: Run to verify they fail**
-  Run: `npx vitest run src/features/ttc-uploader/components/UploadToolbar.test.tsx`
+  Run: `npx vitest run src/features/ttc-uploader/components/UploadToolbar.test.tsx src/features/settings/SettingsPage.test.tsx`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Toolbar: after the split block (inside `folderPath && !collapsed`), a separator and the checkbox with the Global Constraints tooltip; count and summary texts as in Global Constraints (summary entry right after the split entry, only when on). Hook: parse with `parseLocalFolder`, keep `skippedChapters`, add `skipShortChapters` to the parse options and the effect's deps, setter via `updateSettings('ttcUploader', { skipShortChapters: v })`. Page: pass the three props. Guide: a new `<Section title="Chương dưới 500 chữ">` after the "Chương dài được cắt thành nhiều phần" section, one paragraph: "TTC không nhận chương dưới 500 chữ. Tick <Ui>Bỏ chương dưới 500 chữ</Ui> thì app không đăng những chương nguyên ngắn hơn thế (thường là lời tác giả), các chương sau lùi lên một số. Phần cuối của một chương bị chia mà dưới 500 chữ thì được gộp vào phần trước, không bị bỏ. Muốn xem các chương bị bỏ, mở tab <Ui>So sánh & Upload</Ui> rồi bấm <Ui>Hiện chương đã bỏ</Ui>."
+- [ ] **Step 3: Implement.** Toolbar: after the split block (inside `folderPath && !collapsed`), a separator and the checkbox with the Global Constraints tooltip; count and summary texts as in Global Constraints (summary entry right after the split entry, only when on). Hook: parse with `parseLocalFolder`, keep `skippedChapters`, add `skipShortChapters` to the parse options and the effect's deps, setter via `updateSettings('ttcUploader', { skipShortChapters: v })`. Page: pass the three props. `SettingsPage`: right after the "Bỏ qua số chương đầu trên web" item, only in a book's settings (`!isGlobal`), an item labelled "Bỏ chương dưới 500 chữ" with `renderOverrideIndicator('ttcUploader', 'skipShortChapters')`, a `SettingsToggle`, and the tooltip text of Global Constraints as its description. Never in the global settings: turned on for every book it would renumber the ones whose short chapters are already on TTC. Guide: a new `<Section title="Chương dưới 500 chữ">` after the "Chương dài được cắt thành nhiều phần" section, one paragraph: "TTC không nhận chương dưới 500 chữ. Tick <Ui>Bỏ chương dưới 500 chữ</Ui> thì app không đăng những chương nguyên ngắn hơn thế (thường là lời tác giả), các chương sau lùi lên một số. Phần cuối của một chương bị chia mà dưới 500 chữ thì được gộp vào phần trước, không bị bỏ. Muốn xem các chương bị bỏ, mở tab <Ui>So sánh & Upload</Ui> rồi bấm <Ui>Hiện chương đã bỏ</Ui>."
 
 - [ ] **Step 4: Run to verify they pass**
-  Run: same command, `npx vitest run src/features/ttc-uploader src/features/guide`, `npx tsc -b`.
+  Run: same command, `npx vitest run src/features/ttc-uploader src/features/settings src/features/guide`, `npx tsc -b`.
   Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -364,7 +367,7 @@ Paths below are relative to the repo named in the task title.
   - `'shows the left-out rows in place, then hides them'`: click "Hiện chương đã bỏ" → rows in order `Chương 1`, `Lời tác giả`, `Chương 2`, `Chương 3`; the "Lời tác giả" row has "–" in the Chương cell and the verdict "Bỏ · dưới 500 chữ"; click "Ẩn chương đã bỏ" → the row is gone.
   - `'remembers the choice'`: after "Hiện chương đã bỏ", unmount and render again → the row is shown.
   - `'no notice without left-out chapters'`: `skipped: []` → no "Đã bỏ".
-  - `'pages count the shown rows'`: local and remote 1–100, one skipped with `after: 50`, shown → "Hiện 1–100 / 101"; with chapter 80 changed, the table opens on the page holding chapter 80.
+  - `'pages count the shown rows'`: local and remote 1–100, one skipped with `after: 50`, shown → "Hiện 1–100 / 101"; with chapter 100 changed (its shown row is the 101st), the table opens on page 2 and shows chapter 100; then "Ẩn chương đã bỏ" → back to one page, with rows (the page number is clamped, never an empty page).
   - `'shows left-out rows when the folder has no other chapter'`: local `[]`, two skipped with `after: 0`, shown → both rows, no empty-folder text.
   `ServerComparisonTable.test.tsx` (with the file's engine mock): `engine.skipped` resolves `[{ originalNo: 2, title: 'Lời tác giả', wordCount: 120, after: 1 }]` → the notice; resolves `null` → no notice and the comparison is shown; rejects → no notice and the comparison is shown.
 
@@ -372,7 +375,7 @@ Paths below are relative to the repo named in the task title.
   Run: `npx vitest run src/features/ttc-uploader/components/ResyncComparisonTable.test.tsx src/features/ttc-uploader/components/ServerComparisonTable.test.tsx`
   Expected: FAIL.
 
-- [ ] **Step 3: Implement.** `ChapterComparisonTable`: `const [showSkipped, setShowSkipped] = usePersistentState<boolean>('nk_ttc_show_skipped_short', false)`. When `skipped.length > 0`, the header shows the notice and the toggle button (after `children`). Display rows: walk `analysis.rows`; before a row, emit every not-yet-emitted skipped entry with `after < row.local.index`; emit the rest at the end; only when shown. Pages, the "Hiện a–b / n" counter, the empty state and the jump to `firstChangedIndex` use the display rows. A skipped row: `opacity-50`, key `skipped-${after}-${i}`, cells "–", "-", "-", title, word count, verdict badge with `STATUS_CLASS.match` styling. `ResyncComparisonTable` passes `skipped` through; the page passes `chapters.skippedChapters`. `useServerComparison` reads `engine.skipped(bookId).catch(() => null)` in the same `Promise.all` and maps to `{ title, word_count: wordCount, after }`; `ServerComparisonTable` passes `data?.skipped ?? []`.
+- [ ] **Step 3: Implement.** `ChapterComparisonTable`: `const [showSkipped, setShowSkipped] = usePersistentState<boolean>('nk_ttc_show_skipped_short', false)`. When `skipped.length > 0`, the header shows the notice and the toggle button (after `children`). Display rows: walk `analysis.rows`; before a row, emit every not-yet-emitted skipped entry with `after < row.local.index`; emit the rest at the end; only when shown. Pages, the "Hiện a–b / n" counter, the empty state and the jump to `firstChangedIndex` use the display rows; toggling does not jump, it only clamps the page to the last one. A skipped row: `opacity-50`, key `skipped-${after}-${i}`, cells "–", "-", "-", title, word count, verdict badge with `STATUS_CLASS.match` styling. `ResyncComparisonTable` passes `skipped` through; the page passes `chapters.skippedChapters`. `useServerComparison` reads `engine.skipped(bookId).catch(() => null)` in the same `Promise.all` and maps to `{ title, word_count: wordCount, after }`; `ServerComparisonTable` passes `data?.skipped ?? []`.
 
 - [ ] **Step 4: Run to verify they pass**
   Run: same command, then `npx vitest run` (whole NovelKit suite once), `npx tsc -b`, `npx eslint src/features/ttc-uploader`.
