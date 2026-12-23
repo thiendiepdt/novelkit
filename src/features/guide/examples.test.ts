@@ -75,7 +75,7 @@ describe('boardPace', () => {
   it('agrees with what the app says of a story on the server', () => {
     const pace = boardPace(300, 100, 4);
     const story = {
-      status: 'running', accountStatus: 'ok', originalsOnTtc: pace.first, originalsTotal: 300, nextTurnAt: null, lastBoardPostAt: null,
+      status: 'running', accountStatus: 'ok', originalsOnTtc: pace.first, originalsTotal: 300, partsSkipped: 0, nextTurnAt: null, lastBoardPostAt: null,
       settings: { initialBatch: 100, perTurn: 4, turnGapMinutes: 725, postWindows: '' } as StorySettings,
     } as StoryView;
     expect(describeStory(story, 0)).toContain(`khoảng ${pace.days} ngày`);
