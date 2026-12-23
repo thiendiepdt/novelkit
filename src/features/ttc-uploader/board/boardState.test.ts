@@ -138,6 +138,16 @@ describe('skipShortChapters', () => {
     expect(complete.partsSkipped).toBe(0);
   });
 
+  it('is filled in when only one of the two is missing', () => {
+    const known = story({ partsSkipped: 3 }, { skipShortChapters: true });
+    const noCount: Partial<StoryView> = { ...known };
+    delete noCount.partsSkipped;
+    expect(completeStory(noCount as StoryView)).toEqual({ ...known, partsSkipped: 0 });
+    const settings: Partial<StorySettings> = { ...known.settings };
+    delete settings.skipShortChapters;
+    expect(completeStory({ ...known, settings } as StoryView)).toEqual({ ...known, settings: { ...known.settings, skipShortChapters: false } });
+  });
+
   it('keeps the values that are there', () => {
     const known = story({ partsSkipped: 3 }, { skipShortChapters: true });
     expect(completeStory(known)).toBe(known);

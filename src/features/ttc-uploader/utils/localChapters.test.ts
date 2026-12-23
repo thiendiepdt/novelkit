@@ -84,6 +84,13 @@ describe('parseLocalFolder', () => {
     expect(chapters[0].index).toBe(11);
   });
 
+  it('counts the parts of a split chapter in after', () => {
+    const files = [{ name: '1.txt', text: `Chương 1: Dài\n\n${words(900)}\n\n${words(900)}\n\nChương 2: Lời tác giả\n\n${words(50)}\n\nChương 3: Ba\n\n${words(600)}` }];
+    const { chapters, skipped } = parseLocalFolder(files, { ...ON, enableSplit: true, maxWords: 1000, minWords: 300 });
+    expect(chapters.map(c => [c.index, c.title])).toEqual([[1, 'Chương 1: Dài (1/2)'], [2, 'Chương 1: Dài (2/2)'], [3, 'Chương 3: Ba']]);
+    expect(skipped.map(c => c.after)).toEqual([2]);
+  });
+
   it('sorts by name before numbering', () => {
     expectNoteLeftOut({ ...ON, localSortMode: 'name' }, [...WITH_NOTE].reverse());
   });
