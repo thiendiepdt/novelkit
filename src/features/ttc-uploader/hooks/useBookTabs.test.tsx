@@ -113,6 +113,18 @@ describe('useBookTabs', () => {
     expect(result.current.sourceOptions.map((s) => s.count)).toEqual([1, 0]);
   });
 
+  it('splits the list by type, with the counts and the sources of the open tab', () => {
+    const books = [story(1, { type: 'truyen-dich' }), story(2, { type: 'truyen-cv', chinese_link: BOOKS[1].chinese_link }), story(3, { type: 'sang-tac', chinese_link: '' }), story(4)];
+    const { result } = renderHook(() => useBookTabs(books), { wrapper });
+    expect(result.current.counts).toMatchObject({ all: 4, translated: 1, convert: 1 });
+    act(() => result.current.setTab('translated'));
+    expect(result.current.visible.map((b) => b.id)).toEqual([1]);
+    act(() => result.current.setTab('convert'));
+    expect(result.current.visible.map((b) => b.id)).toEqual([2]);
+    expect(result.current.sourceOptions.find((s) => s.name === 'Qidian')?.count).toBe(1);
+    expect(result.current.sourceOptions.find((s) => s.name === 'Fanqie')?.count).toBe(0);
+  });
+
   it('reads the folders only when "Chưa đồng bộ" is open, and only once', async () => {
     const { result, rerender } = renderHook(({ books }) => useBookTabs(books), { wrapper, initialProps: { books: BOOKS } });
     expect(readCalls()).toHaveLength(0);

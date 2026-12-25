@@ -20,6 +20,7 @@ export interface TtcStory {
   chinese_link?: string | null;
   /** "Nam" or "Nữ": only "Nữ" stories can go to Mèo Truyện. */
   gender?: string | null;
+  /** "truyen-cv", "truyen-dich" or "sang-tac" (see `BookType`). */
   type?: string | null;
   /** Synopsis (văn án). */
   description?: string | null;

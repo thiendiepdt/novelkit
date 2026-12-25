@@ -357,6 +357,7 @@ The list is loaded whole for the status filter and the search (`useTtcBooks` →
 | Tab | Shows |
 |-----|-------|
 | Tất cả | the list as TTC returns it |
+| Dịch / Convert | the type the story was posted with (`type`: `truyen-dich` / `truyen-cv`); "Sáng Tác" stories are only in "Tất cả" and the tabs below |
 | Nổi bảng | stories the update-board server lists, whatever their status there; each card adds its progress and last error (`BoardStoryNote`) |
 | Chờ duyệt | `approved === false` |
 | Chưa có chương | `total_chapters === 0` |
@@ -364,6 +365,7 @@ The list is loaded whole for the status filter and the search (`useTtcBooks` →
 | Chưa đồng bộ | folder ahead of TTC, latest chapter different, or folder unreadable |
 
 - **Source filter**: the source of a story comes from its `chinese_link` (`utils/sourceSite.ts`: short names of `SOURCE_LABELS`, the host for other sites, "Không có nguồn" without a link). Several sources can be picked; none = all. Tab counts follow it; source counts follow the open tab but not the source filter (every source stays pickable, in a fixed order; one with no story in the tab is disabled).
+- Each card names the type next to the title (`BookTypeBadge`: Dịch, Convert, Sáng tác).
 - **"Chưa đồng bộ"** compares each folder with what the list already says (`utils/folderSync.ts`: number of chapters and title of the latest one), with no request to TTC. Folders are read only while the tab is open (`useFolderSyncStatus`, one at a time in the parser worker) and a result is kept until the folder, the parse settings or the story on TTC change. An older chapter edited in the folder is not seen here: "Quét chương mới" reads every chapter on TTC.
 - `SourceLink` shows the source on the card and in the book header and opens it in the default browser (`shared/utils/openExternal.ts`: shell plugin, web pages only).
 

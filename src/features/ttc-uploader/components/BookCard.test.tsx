@@ -15,6 +15,22 @@ function show(props: Partial<Parameters<typeof BookCard>[0]> = {}) {
 }
 const badges = () => screen.queryAllByText(/Qua server|Đang chạy|Tạm dừng|Lỗi|Hết chương|Cần đăng nhập lại|Nổi bảng/).map((e) => e.textContent!.trim());
 
+describe('BookCard: the type of the story', () => {
+  it.each([
+    ['truyen-dich', 'Dịch', 'Loại truyện: Truyện Dịch'],
+    ['truyen-cv', 'Convert', 'Loại truyện: Truyện Convert'],
+    ['sang-tac', 'Sáng tác', 'Loại truyện: Truyện Sáng Tác'],
+  ])('labels %s as "%s"', (type, label, title) => {
+    show({ book: { ...BOOK, type } });
+    expect(screen.getByTitle(title).textContent).toBe(label);
+  });
+
+  it.each([null, undefined, '', 'loai-moi'])('has no label for the type %s', (type) => {
+    show({ book: { ...BOOK, type } });
+    expect(screen.queryByTitle(/Loại truyện/)).toBeNull();
+  });
+});
+
 describe('BookCard: a story on the server', () => {
   it('shows nothing about the server for a story that is not there', () => {
     show();

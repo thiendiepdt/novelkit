@@ -6,6 +6,7 @@ import { isPendingApproval } from '../types';
 import type { TtcStory } from '../types';
 import { isFemaleStory } from '../meotruyen/buildImport';
 import type { MeoLink } from '../meotruyen/types';
+import { BookTypeBadge } from './BookTypeBadge';
 import ProxiedImage from './ProxiedImage';
 import { SourceLink } from './SourceLink';
 import { Tooltip } from '@/shared/components';
@@ -54,6 +55,7 @@ export function BookCard({ book, onEdit, onResync, onDelete, boardStory, note, o
             <h3 className="text-sm font-semibold text-text-primary truncate min-w-0 max-w-full">
               {book.title}
             </h3>
+            <BookTypeBadge type={book.type} />
             {pending && (
               <span className="flex-shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-gold/40 bg-gold/10 text-gold text-[11px] font-semibold whitespace-nowrap">
                 <Clock size={11} /> Chờ duyệt

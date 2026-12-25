@@ -20,10 +20,10 @@ const story = (id: number, extra: Partial<TtcStory> = {}): TtcStory => ({
 const FANQIE = 'https://fanqienovel.com/page/7582401378450951193';
 const QIDIAN = 'https://www.qidian.com/book/1047881520/';
 const BOOKS = [
-  story(1, { chinese_link: FANQIE }),
-  story(2, { chinese_link: QIDIAN, approved: false }),
-  story(3, { chinese_link: FANQIE, total_chapters: 0 }),
-  story(4, { chinese_link: '' }),
+  story(1, { chinese_link: FANQIE, type: 'truyen-dich' }),
+  story(2, { chinese_link: QIDIAN, approved: false, type: 'truyen-cv' }),
+  story(3, { chinese_link: FANQIE, total_chapters: 0, type: 'truyen-cv' }),
+  story(4, { chinese_link: '', type: 'sang-tac' }),
 ];
 
 describe('sourceCounts / filterBySources', () => {
@@ -52,6 +52,8 @@ describe('inTab', () => {
 
   it('filters each tab locally', () => {
     expect(ids('all')).toEqual([1, 2, 3, 4]);
+    expect(ids('translated')).toEqual([1]);
+    expect(ids('convert')).toEqual([2, 3]);
     expect(ids('board')).toEqual([2, 4]);
     expect(ids('pending')).toEqual([2]);
     expect(ids('empty')).toEqual([3]);

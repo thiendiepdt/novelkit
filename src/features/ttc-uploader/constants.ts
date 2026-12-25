@@ -16,6 +16,13 @@ export const BOOK_TYPE_OPTIONS: { value: BookType; label: string }[] = [
   { value: 'sang-tac', label: 'Truyện Sáng Tác' },
 ];
 
+/** The types in one word, for the tabs and the label of the book list. */
+export const BOOK_TYPE_SHORT: Record<BookType, string> = {
+  'truyen-cv': 'Convert',
+  'truyen-dich': 'Dịch',
+  'sang-tac': 'Sáng tác',
+};
+
 export const GENDER_OPTIONS: { value: 'Nam' | 'Nữ'; label: string }[] = [
   { value: 'Nam', label: 'Truyện Nam' },
   { value: 'Nữ', label: 'Truyện Nữ' },
